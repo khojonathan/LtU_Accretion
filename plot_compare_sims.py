@@ -10,9 +10,13 @@ The simulations are those loaded by load_data_updated.py
 ({Filepath}/{Box}/Repositioning/{sim}/output/), and the BH and its host are picked the
 same way as there: the most massive BH, and the subhalo containing it.
 
-Set the simulations and redshift below, then run with submit_compare_sims.sh. Saves
-Plots/Referee_plots/Comparing_sims/{Box1}_{Sim1}_vs_{Sim2}_z{z}.png
+The simulations and redshift are set in submit_compare_sims.sh and passed on the command line:
+    python plot_compare_sims.py --box1 Constrained --sim1 FF_AGN_stellar_strict_Repo \
+                                --box2 Constrained --sim2 Bondi_AGN_stellar_strict_Repo --z 9
+
+Saves Plots/Referee_plots/Comparing_sims/{Box1}_{Sim1}_vs_{Sim2}_z{z}.png
 """
+import argparse
 import os
 import numpy as np
 
@@ -29,16 +33,10 @@ import arepo_package as arepo_package
 from load_data_updated import Filepath, outputpath, Boxes, Simpaths, h
 
 # -------------------------------------------------------
-# --- Change these here! ---
+# Plot settings (the simulations and redshift come from the command line)
 # -------------------------------------------------------
 
-# Box: 'Zooms', 'Constrained' or 'Low_mass_seeds'; Sim: any name in load_data_updated.py's Simpaths
-Box1, Sim1 = 'Constrained', 'FF_AGN_stellar_strict_Repo'
-Box2, Sim2 = 'Constrained', 'Bondi_AGN_stellar_strict_Repo'
-
-z = 9 # Redshift of the comparison
-
-half_width = None  # Half-width of the plotted region [physical kpc]; None = 5x the larger BH kernel radius
+half_width = None # Half-width of the plotted region [physical kpc]; None = 5x the larger BH kernel radius
 center_on = 'halo' # Centre each panel on the BH's host subhalo ('halo') or on the BH itself ('BH')
 proj = (0, 1)      # Axes in the plane of the image (0 = x, 1 = y, 2 = z)
 nbins = 150        # Histogram bins per side
@@ -260,6 +258,19 @@ def plot_comparison(sims, z, half_width, outname):
 # -------------------------------------------------------
 
 if __name__ == "__main__":
+
+    parser = argparse.ArgumentParser(description="Compare the gas around the most massive BH in two simulations.")
+    parser.add_argument("--box1", required=True, help="Box of the first simulation: Zooms, Constrained or Low_mass_seeds")
+    parser.add_argument("--sim1", required=True, help="First simulation, a name in load_data_updated.py's Simpaths")
+    parser.add_argument("--box2", required=True, help="Box of the second simulation")
+    parser.add_argument("--sim2", required=True, help="Second simulation")
+    parser.add_argument("--z", required=True, type=float, help="Redshift of the comparison")
+    args = parser.parse_args()
+
+    Box1, Sim1, Box2, Sim2 = args.box1, args.sim1, args.box2, args.sim2
+    z = int(args.z) if args.z.is_integer() else args.z # z9 rather than z9.0 in the file name
+
+    print(f"### Comparing {Box1}/{Sim1} and {Box2}/{Sim2} at z = {z}", flush = True)
 
     known_sims = [sim for simset in Simpaths for sim in simset]
     for Box, sim in [(Box1, Sim1), (Box2, Sim2)]:
