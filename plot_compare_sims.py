@@ -89,6 +89,8 @@ def load_BH_and_host(basedir, sim, z):
         "M_BH": BH_Mass[most_massive_ind] * mass,
         "BH_hsml": BH_Hsml[most_massive_ind] * length,
         "BH_pos": BH_Pos[most_massive_ind] * length,
+        "BH_pos_code": BH_Pos[most_massive_ind], # Snapshot units [ckpc/h], for finding the BH again
+        "BH_offset": np.nan, # Distance from the host subhalo's centre [kpc]
         "M_DM": np.nan,
         "M_star": np.nan,
     }
@@ -118,6 +120,7 @@ def load_BH_and_host(basedir, sim, z):
         s["M_DM"] = SubhaloMassType[host_index, 1] * mass
         s["M_star"] = SubhaloMassType[host_index, 4] * mass
         halo_pos = SubhaloPos[host_index] * length
+        s["BH_offset"] = np.linalg.norm(periodic_offset(s["BH_pos"], halo_pos, s["BoxSize"]))
 
     if center_on == 'halo' and halo_pos is not None:
         s["center"] = halo_pos
@@ -185,6 +188,11 @@ def load_gas(s, z, half_width):
           f"hsml = {s['BH_hsml']:.3g} kpc, {s['N_kernel']} gas cells in kernel, "
           f"rho = {s['rho_kernel']:.3e} Msun/kpc^3, T = {s['T_kernel']:.3e} K", flush = True)
 
+    x, y, zc = s["BH_pos"]
+    xc, yc, zcc = s["BH_pos_code"]
+    print(f"{s['name']}: BH position = ({x:.4f}, {y:.4f}, {zc:.4f}) physical kpc "
+          f"= ({xc:.4f}, {yc:.4f}, {zcc:.4f}) ckpc/h, {s['BH_offset']:.3g} kpc from the host centre", flush = True)
+
 # -------------------------------------------------------
 # Figure
 # -------------------------------------------------------
@@ -240,6 +248,9 @@ def plot_comparison(sims, z, half_width, title, outname):
 
         info = '\n'.join([
             rf"$\rm M_{{BH}} = {sci(s['M_BH'])}~M_\odot$",
+            rf"$\rm BH~at~({s['BH_pos'][0]:.2f},~{s['BH_pos'][1]:.2f},~{s['BH_pos'][2]:.2f})~kpc$",
+            rf"$\rm ({s['BH_offset']:.3g}~kpc~from~host~centre)$" if np.isfinite(s['BH_offset'])
+            else r"$\rm (no~host~subhalo)$",
             rf"$\rm Host:~M_{{DM}} = {sci(s['M_DM'])}~M_\odot,~M_* = {sci(s['M_star'])}~M_\odot$",
             rf"$\rm BH~kernel~(r = {s['BH_hsml']:.3g}~kpc):$",
             rf"$\rm \langle\rho_{{gas}}\rangle = {sci(s['rho_kernel'])}~M_\odot\,kpc^{{-3}}$",
