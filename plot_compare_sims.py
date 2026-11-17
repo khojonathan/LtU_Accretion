@@ -6,15 +6,18 @@ the BH's position and a circle marking its kernel (BH_Hsml). Under each panel ar
 mass, the dark matter and stellar masses of the BH's host, and the average gas density
 and temperature inside the BH's kernel.
 
-The simulations are those loaded by load_data_updated.py
-({Filepath}/{Box}/Repositioning/{sim}/output/), and the BH and its host are picked the
-same way as there: the most massive BH, and the subhalo containing it.
+Both simulations live in the same base directory ({basedir}/{sim}/output/), e.g.
+Constrained/Repositioning or Small_Uniform/Repositioning_NoSF. A relative base directory is
+taken relative to Filepath in load_data_updated.py. The BH and its host are picked the same
+way as in load_data_updated.py: the most massive BH, and the subhalo containing it.
 
-The simulations and redshift are set in submit_compare_sims.sh and passed on the command line:
-    python plot_compare_sims.py --box1 Constrained --sim1 FF_AGN_stellar_strict_Repo \
-                                --box2 Constrained --sim2 Bondi_AGN_stellar_strict_Repo --z 9
+The base directory, simulations and redshift are set in submit_compare_sims.sh and passed on
+the command line:
+    python plot_compare_sims.py --basedir Constrained/Repositioning_NoSF \
+        --sim1 FF_AGN_stellar_strict_Repo_NoSF --sim2 Bondi_AGN_stellar_strict_Repo_NoSF --z 9
 
-Saves Plots/Referee_plots/Comparing_sims/{Box1}_{Sim1}_vs_{Sim2}_z{z}.png
+Saves Plots/Referee_plots/Comparing_sims/{basedir}_{Sim1}_vs_{Sim2}_z{z}.png, with the "/"
+in a relative basedir replaced by "_" (e.g. Constrained_Repositioning_NoSF_...)
 """
 import argparse
 import os
@@ -30,7 +33,7 @@ from astropy import constants as cons
 
 from LtU_get_property import get_particle_property_LTU
 import arepo_package as arepo_package
-from load_data_updated import Filepath, outputpath, Boxes, Simpaths, h
+from load_data_updated import Filepath, outputpath, h
 
 # -------------------------------------------------------
 # Plot settings (the simulations and redshift come from the command line)
@@ -57,16 +60,16 @@ def periodic_offset(pos, center, BoxSize):
 # Most massive BH and its host subhalo
 # -------------------------------------------------------
 
-def load_BH_and_host(Box, sim, z):
+def load_BH_and_host(basedir, sim, z):
 
-    print(f"### Loading BH and host: {Box}/{sim}", flush = True)
+    print(f"### Loading BH and host: {sim}", flush = True)
 
-    basePath = f"{Filepath}/{Box}/Repositioning/{sim}/{outputpath}/"
+    basePath = os.path.join(basedir, sim, outputpath) + "/"
 
     BH_Mass,zout = get_particle_property_LTU(basePath,'BH_Mass',p_type=5, desired_redshift=z)
 
     if (BH_Mass.shape == (1,) and BH_Mass[0] == 0) or (np.abs(zout - z) > 1):
-        raise SystemExit(f"{Box}/{sim}: No BHs at z = {z} (closest snapshot is at z = {zout:.2f})!")
+        raise SystemExit(f"{sim}: No BHs at z = {z} (closest snapshot is at z = {zout:.2f})!")
 
     BH_Hsml,zout = get_particle_property_LTU(basePath,'BH_Hsml',p_type=5, desired_redshift=z)
     BH_Pos,zout  = get_particle_property_LTU(basePath,'Coordinates',p_type=5, desired_redshift=z)
@@ -78,7 +81,7 @@ def load_BH_and_host(Box, sim, z):
     most_massive_ind = np.argmax(BH_Mass)
 
     s = {
-        "name": f"{Box}/{sim}",
+        "name": sim,
         "basePath": basePath,
         "length": length,
         "mass": mass,
@@ -101,10 +104,10 @@ def load_BH_and_host(Box, sim, z):
     halo_pos = None
 
     if len(host_subhalos) == 0:
-        print(f"{Box}/{sim}: No subhalo contains a BH at z = {z}, host masses will be N/A!", flush = True)
+        print(f"{sim}: No subhalo contains a BH at z = {z}, host masses will be N/A!", flush = True)
     else:
         if len(host_subhalos) > 1:
-            print(f"{Box}/{sim}: {len(host_subhalos)} subhalos contain BHs at z = {z}, using the one with the largest BH mass!", flush = True)
+            print(f"{sim}: {len(host_subhalos)} subhalos contain BHs at z = {z}, using the one with the largest BH mass!", flush = True)
             SubhaloBHMass = arepo_package.get_subhalo_property(basePath,"SubhaloBHMass",z)[0]
             host_index = host_subhalos[np.argmax(SubhaloBHMass[host_subhalos])]
         else:
@@ -120,7 +123,7 @@ def load_BH_and_host(Box, sim, z):
         s["center"] = halo_pos
     else:
         if center_on == 'halo':
-            print(f"{Box}/{sim}: No host subhalo to centre on, centring on the BH instead!", flush = True)
+            print(f"{sim}: No host subhalo to centre on, centring on the BH instead!", flush = True)
         s["center"] = s["BH_pos"]
 
     # BH position relative to the centre of the image
@@ -198,7 +201,7 @@ def sci(x):
         mantissa, exponent = 1.0, exponent + 1
     return rf'{mantissa:.1f}\times10^{{{exponent}}}'
 
-def plot_comparison(sims, z, half_width, outname):
+def plot_comparison(sims, z, half_width, title, outname):
 
     xi, yi = proj
     edges = np.linspace(-half_width, half_width, nbins + 1)
@@ -219,6 +222,7 @@ def plot_comparison(sims, z, half_width, outname):
 
     fig, axs = plt.subplots(1, 2, figsize=(14,6.5), sharex=True, sharey=True)
     fig.subplots_adjust(wspace=0.05)
+    fig.suptitle(title, size=17)
 
     for ax, s, m in zip(axs, sims, maps):
 
@@ -260,24 +264,27 @@ def plot_comparison(sims, z, half_width, outname):
 if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Compare the gas around the most massive BH in two simulations.")
-    parser.add_argument("--box1", required=True, help="Box of the first simulation: Zooms, Constrained or Low_mass_seeds")
-    parser.add_argument("--sim1", required=True, help="First simulation, a name in load_data_updated.py's Simpaths")
-    parser.add_argument("--box2", required=True, help="Box of the second simulation")
-    parser.add_argument("--sim2", required=True, help="Second simulation")
+    parser.add_argument("--basedir", required=True,
+                        help="Directory holding both simulations, absolute or relative to Filepath "
+                             "(e.g. Constrained/Repositioning_NoSF)")
+    parser.add_argument("--sim1", required=True, help="First simulation, a directory in basedir")
+    parser.add_argument("--sim2", required=True, help="Second simulation, a directory in basedir")
     parser.add_argument("--z", required=True, type=float, help="Redshift of the comparison")
     args = parser.parse_args()
 
-    Box1, Sim1, Box2, Sim2 = args.box1, args.sim1, args.box2, args.sim2
+    Sim1, Sim2 = args.sim1, args.sim2
     z = int(args.z) if args.z.is_integer() else args.z # z9 rather than z9.0 in the file name
 
-    print(f"### Comparing {Box1}/{Sim1} and {Box2}/{Sim2} at z = {z}", flush = True)
+    basedir = os.path.normpath(os.path.join(Filepath, args.basedir)) # Unchanged if already absolute
+    label = os.path.relpath(basedir, Filepath) if basedir.startswith(Filepath + os.sep) else os.path.basename(basedir)
 
-    known_sims = [sim for simset in Simpaths for sim in simset]
-    for Box, sim in [(Box1, Sim1), (Box2, Sim2)]:
-        if Box not in Boxes or sim not in known_sims:
-            print(f"Warning: {Box}/{sim} is not one of the simulations in load_data_updated.py!", flush = True)
+    print(f"### Comparing {Sim1} and {Sim2} in {basedir} at z = {z}", flush = True)
 
-    sims = [load_BH_and_host(Box1, Sim1, z), load_BH_and_host(Box2, Sim2, z)]
+    for sim in [Sim1, Sim2]:
+        if not os.path.isdir(os.path.join(basedir, sim, outputpath)):
+            raise SystemExit(f"No {outputpath} directory for {sim} in {basedir}!")
+
+    sims = [load_BH_and_host(basedir, Sim1, z), load_BH_and_host(basedir, Sim2, z)]
 
     width = half_width if half_width is not None else 5 * max(s["BH_hsml"] for s in sims)
     print(f"### Plotting a region of half-width {width:.3g} kpc", flush = True)
@@ -287,9 +294,8 @@ if __name__ == "__main__":
 
     os.makedirs(outdir, exist_ok=True)
 
-    name2 = Sim2 if Box2 == Box1 else f"{Box2}_{Sim2}"
-    outname = os.path.join(outdir, f"{Box1}_{Sim1}_vs_{name2}_z{z}.png")
+    outname = os.path.join(outdir, f"{label.replace(os.sep, '_')}_{Sim1}_vs_{Sim2}_z{z}.png")
 
-    plot_comparison(sims, z, width, outname)
+    plot_comparison(sims, z, width, label, outname)
 
     print(f"### Saved {outname}", flush = True)

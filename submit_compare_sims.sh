@@ -12,12 +12,12 @@
 #SBATCH --mail-type=ALL
 
 # --- Change these here! --- #
-# Box: Zooms, Constrained or Low_mass_seeds; Sim: any name in load_data_updated.py's Simpaths
-BOX1="Constrained"
-SIM1="modFF_AGN_stellar_strict_Repo"
-BOX2="Constrained"
-SIM2="modFF_AGN_lowstellar_strict_Repo"
-Z=9 # Redshift of the comparison
+# Directory holding both sims: absolute, or relative to /project/torrey-group/jkho/LtU_accretion
+# e.g. Constrained/Repositioning, Zooms/Repositioning_NoSF, Small_Uniform/Repositioning_NoSF
+BASEDIR="Constrained/Repositioning"
+SIM1="Bondi_AGN_stellar_strict_Repo"    # Sim directories inside BASEDIR (add _NoSF for the NoSF runs)
+SIM2="Bondi_AGN_lowstellar_strict_Repo"
+Z=10 # Redshift of the comparison
 
 # Slurm copies this script when the job is submitted, so these can be changed and
 # the script resubmitted while earlier jobs are still queued or running
@@ -26,4 +26,4 @@ Z=9 # Redshift of the comparison
 # miniforge module's base Python ahead of the env on PATH
 PYTHON=$HOME/.conda/envs/kho_env/bin/python
 
-$PYTHON plot_compare_sims.py --box1 "$BOX1" --sim1 "$SIM1" --box2 "$BOX2" --sim2 "$SIM2" --z "$Z"
+$PYTHON plot_compare_sims.py --basedir "$BASEDIR" --sim1 "$SIM1" --sim2 "$SIM2" --z "$Z"
