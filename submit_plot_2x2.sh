@@ -2,21 +2,28 @@
 #SBATCH -J plot_2x2
 #SBATCH -A torrey-group
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=1
-#SBATCH --mem=8000
-#SBATCH --time=00:30:00
+#SBATCH --cpus-per-task=12
+#SBATCH --mem=16000
+#SBATCH --time=02:00:00
 #SBATCH -p standard
-#SBATCH --output=logs/plot_2x2.out
-#SBATCH --error=logs/plot_2x2.err
+#SBATCH --output=logs/plot_2x2_%j.out
+#SBATCH --error=logs/plot_2x2_%j.err
 #SBATCH --mail-user=yja6qa@virginia.edu
 #SBATCH --mail-type=FAIL
 
 # --- Change this here! --- #
-# Boxes to plot: Constrained, Zooms, Low_mass_seeds (or small), or all
-BOXES="Constrained Zooms Low_mass_seeds"
+# Directories holding the 12 runs ({Bondi,FF,modFF}_{AGN,noAGN}_{stellar,lowstellar}_strict*),
+# absolute or relative to /project/torrey-group/jkho/LtU_accretion. One figure per directory;
+# the box (seed mass, labels) is read from the first part of the path.
+# e.g. Constrained/Repositioning_NoSF, Zooms/Repositioning_NoSF, Small_Uniform/Repositioning_NoSF,
+#      Constrained/Repositioning, Low_mass_seeds/Repositioning
+BASEPATHS="Constrained/Repositioning_NoSF Zooms/Repositioning_NoSF Small_Uniform/Repositioning_NoSF"
+
+# Slurm copies this script when the job is submitted, so BASEPATHS can be changed and
+# the script resubmitted while earlier jobs are still queued or running
 
 # Call kho_env's Python directly: conda activate in batch jobs can leave the
 # miniforge module's base Python ahead of the env on PATH
 PYTHON=$HOME/.conda/envs/kho_env/bin/python
 
-$PYTHON plot_2x2_growth.py $BOXES
+$PYTHON plot_2x2_growth.py $BASEPATHS

@@ -2,18 +2,28 @@
 Make the double 2x2 BH mass + bolometric luminosity figure (Full/Low Stellar x AGN/No AGN)
 for the Repositioning runs, as at the bottom of Referee_comments.ipynb.
 
-Reads output/{Box}_correctd_repo.hdf5 (written by load_data_updated.py) and saves
-Plots/Referee_plots/Repos/Double_{Box}_correctd_repo_4panel_BH_growth_comparison_z20_1BH.png
+Reads the BH data straight from the simulations in each base directory, which holds the 12
+runs {Bondi,FF,modFF}_{AGN,noAGN}_{stellar,lowstellar}_strict*/output/ (e.g. the _Repo_NoSF
+runs in Constrained/Repositioning_NoSF). A relative base directory is taken relative to
+Filepath in load_data_updated.py. The box (seed mass, labels, axis limits) comes from the
+first part of the path: Constrained, Zooms, or Small_Uniform/Low_mass_seeds.
+
+Saves Plots/Referee_plots/Repos/Double_{basedir}_4panel_BH_growth_comparison_z20_1BH.png,
+with the "/" in a relative basedir replaced by "_" (e.g. Double_Constrained_Repositioning_NoSF_...)
 
 Usage:
-    python plot_2x2_growth.py Constrained Zooms
-    python plot_2x2_growth.py small            # Low_mass_seeds
-    python plot_2x2_growth.py all
+    python plot_2x2_growth.py Constrained/Repositioning_NoSF Zooms/Repositioning_NoSF
+    python plot_2x2_growth.py /project/torrey-group/jkho/LtU_accretion/Small_Uniform/Repositioning_NoSF
 """
 import argparse
 import os
 import numpy as np
-import h5py
+import sys
+from glob import glob
+from multiprocessing import Pool
+
+sys.path.append('/home/yja6qa/')
+from torreylabtools import helpers
 
 import matplotlib
 matplotlib.use('Agg') # No display on compute nodes
@@ -25,6 +35,8 @@ from astropy import units as u
 
 from Plot_observations import plot_obs_masses
 from Plot_observations_nolabel import plot_obs_masses_nolabel
+from LtU_get_property import get_particle_property_LTU
+from load_data_updated import Filepath, outputpath
 
 RepoDir = os.path.dirname(os.path.abspath(__file__))
 
@@ -33,12 +45,15 @@ eps = 0.1 # radiative efficiency
 c = cons.c.cgs.value
 MsunPerGyr_to_gPerS = u.Msun.to(u.g) / u.Gyr.to(u.s)
 
-# load_data_updated.py stores z = 20..6; the plots start at z = 18
+# The plots start at z = 18
 redshifts = np.arange(18, 5, -1)
-skip = 2
 
 # Panel of each group: rows AGN / No AGN, columns Full / Low Stellar
 panels = {"AGN_S": (0, 0), "AGN_NS": (0, 1), "NAGN_S": (1, 0), "NAGN_NS": (1, 1)}
+
+# Run name prefix of each panel: {model}_{AGN}_{stellar}_strict*
+panel_runs = {"AGN_S": "AGN_stellar", "AGN_NS": "AGN_lowstellar",
+              "NAGN_S": "noAGN_stellar", "NAGN_NS": "noAGN_lowstellar"}
 
 # Drawn in this order, so the thinnest line ends up on top
 models = {
@@ -65,26 +80,76 @@ aliases = {
     "low_mass_seeds": "Low_mass_seeds", "small": "Low_mass_seeds", "small_uniform": "Low_mass_seeds",
 }
 
+def box_from_path(basedir):
+    """Box of a base directory, from the first path part that names one."""
+    rel = os.path.relpath(basedir, Filepath) if basedir.startswith(Filepath + os.sep) else basedir
+    for part in rel.split(os.sep):
+        if part in boxes:
+            return part
+        if part.lower() in aliases:
+            return aliases[part.lower()]
+    raise SystemExit(f"Can't tell the box from '{basedir}': no part of it is one of {list(boxes)} or {list(aliases)}.")
+
 # -------------------------------------------------------
 # Load masses, accretion growth and luminosities for one box
 # -------------------------------------------------------
 
-def load_box(filename, Mseed):
+def find_run(basedir, label, model):
+    """The one run directory for this panel and accretion model in basedir."""
+    pattern = os.path.join(basedir, f"{model}_{panel_runs[label]}_strict*")
+    matches = sorted(d for d in glob(pattern) if os.path.isdir(d))
+    if len(matches) != 1:
+        raise SystemExit(f"Expected one run matching {pattern}, found {len(matches)}: {matches}")
+    return matches[0]
+
+def load_run(task):
+    """Most massive BH's mass, Mdot, accretion growth and Eddington rate at each redshift
+    (same selection and units as process_sim in load_data_updated.py)."""
+
+    label, model, rundir, Mseed = task
+    basePath = os.path.join(rundir, outputpath) + "/"
+    name = os.path.basename(rundir)
+    print(f"  Loading: {rundir}", flush = True)
+
+    out = {key: np.full(len(redshifts), np.nan) for key in ["mass", "accretion", "lum", "edd"]}
+
+    if not os.path.isdir(basePath) or not any(n.startswith('snapdir') for n in os.listdir(basePath)):
+        print(f"{name}: No snapshots in {basePath}, filling with NaNs!", flush = True)
+        return label, model, out
+
+    for i, z in enumerate(redshifts):
+
+        BH_Mass,zout = get_particle_property_LTU(basePath,'BH_Mass',p_type=5, desired_redshift=z)
+
+        if (BH_Mass.shape == (1,)) and (BH_Mass[0]) == 0 or (np.abs(zout - z) > 1):
+            print(f"{name}: Appending NaNs at z = {z}!", flush = True)
+            continue
+
+        BH_Mdot,zout = get_particle_property_LTU(basePath,'BH_Mdot',p_type=5, desired_redshift=z)
+        BH_QM,zout   = get_particle_property_LTU(basePath,'BH_CumMassGrowth_QM',p_type=5, desired_redshift=z)
+        BH_RM,zout   = get_particle_property_LTU(basePath,'BH_CumMassGrowth_RM',p_type=5, desired_redshift=z)
+        BH_Edd,zout  = get_particle_property_LTU(basePath,'BH_MdotEddington',p_type=5, desired_redshift=z)
+
+        k = np.argmax(BH_Mass)
+        mdot = BH_Mdot[k] * 1e10 / 0.978 * MsunPerGyr_to_gPerS # g/s
+        edd  = BH_Edd[k]  * 1e10 / 0.978 * MsunPerGyr_to_gPerS
+
+        out["mass"][i]      = BH_Mass[k] * 1e10 / h
+        out["accretion"][i] = (BH_QM[k] + BH_RM[k]) * 1e10 / h + Mseed
+        out["lum"][i]       = mdot * eps * c**2
+        out["edd"][i]       = edd * eps * c**2
+
+    return label, model, out
+
+def load_box(basedir, Mseed, nproc):
+
+    tasks = [(label, model, find_run(basedir, label, model), Mseed)
+             for label in panels for model in models]
 
     data = {label: {} for label in panels}
-
-    with h5py.File(filename, "r") as f:
-        for label in panels:
-            for model in models:
-                g = f[label][model]
-                mdots = g['Mdots'][skip:] * MsunPerGyr_to_gPerS # g/s
-                edd = g['Edd'][skip:] * MsunPerGyr_to_gPerS
-                data[label][model] = {
-                    "mass": g['Masses'][skip:],
-                    "accretion": g['Accretion_growth'][skip:] + Mseed,
-                    "lum": mdots * eps * c**2,
-                    "edd": edd * eps * c**2,
-                }
+    with Pool(processes=min(nproc, len(tasks))) as pool:
+        for label, model, out in pool.imap_unordered(load_run, tasks):
+            data[label][model] = out
 
     return data
 
@@ -190,39 +255,31 @@ def plot_box(Box, data, outname):
 # Command line
 # -------------------------------------------------------
 
-def parse_boxes(names):
-    selected = []
-    for name in names:
-        if name.lower() == "all":
-            selected.extend(boxes)
-        elif name in boxes:
-            selected.append(name)
-        elif name.lower() in aliases:
-            selected.append(aliases[name.lower()])
-        else:
-            raise SystemExit(f"Unknown box '{name}'. Choose from {list(boxes)}, {list(aliases)} or 'all'.")
-    return list(dict.fromkeys(selected)) # Drop repeats, keep order
-
 if __name__ == "__main__":
 
-    parser = argparse.ArgumentParser(description="Make the 2x2 BH mass + luminosity plots for the given box(es).")
-    parser.add_argument("boxes", nargs="+",
-                        help="Constrained (large), Zooms (zoom/medium), Low_mass_seeds (small/small_uniform), or all")
-    parser.add_argument("--input-dir", default=os.path.join(RepoDir, "output"),
-                        help="Directory with {Box}_correctd_repo.hdf5 files (default: %(default)s)")
+    parser = argparse.ArgumentParser(description="Make the 2x2 BH mass + luminosity plots for the runs in the given base directories.")
+    parser.add_argument("basedirs", nargs="+",
+                        help="Directories holding the 12 runs, absolute or relative to Filepath "
+                             "(e.g. Constrained/Repositioning_NoSF)")
     parser.add_argument("--outdir", default=os.path.join(RepoDir, "Plots", "Referee_plots", "Repos"),
                         help="Directory to save the figures in (default: %(default)s)")
     args = parser.parse_args()
 
     os.makedirs(args.outdir, exist_ok=True)
 
-    for Box in parse_boxes(args.boxes):
-        file = f"{Box}_correctd_repo"
-        infile = os.path.join(args.input_dir, f"{file}.hdf5")
-        outname = os.path.join(args.outdir, f"Double_{file}_4panel_BH_growth_comparison_z20_1BH.png")
+    # Size the pool from the Slurm allocation, not the whole node
+    nproc = int(os.environ.get("SLURM_CPUS_PER_TASK", len(os.sched_getaffinity(0))))
 
-        print(f"### {Box}: {infile} → {outname}", flush = True)
-        data = load_box(infile, boxes[Box]['Mseed'])
+    for arg in args.basedirs:
+        basedir = os.path.normpath(os.path.join(Filepath, arg)) # Unchanged if already absolute
+        if not os.path.isdir(basedir):
+            raise SystemExit(f"No such directory: {basedir}")
+        Box = box_from_path(basedir)
+        name = os.path.relpath(basedir, Filepath) if basedir.startswith(Filepath + os.sep) else os.path.basename(basedir)
+        outname = os.path.join(args.outdir, f"Double_{name.replace(os.sep, '_')}_4panel_BH_growth_comparison_z20_1BH.png")
+
+        print(f"### {Box}: {basedir} → {outname} ({nproc} processes)", flush = True)
+        data = load_box(basedir, boxes[Box]['Mseed'], nproc)
         plot_box(Box, data, outname)
 
     print("All plots done.", flush = True)
