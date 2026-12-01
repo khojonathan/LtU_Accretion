@@ -92,9 +92,35 @@ def snapshots_of(basePath):
                 snaps.append(n)
     return sorted(snaps)
 
+def read_params(rundir):
+    """The run's used parameters as strings (empty if the file is missing)."""
+    fn = os.path.join(rundir, "param_used_LtU.txt-usedvalues")
+    p = {}
+    if os.path.isfile(fn):
+        with open(fn) as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 2:
+                    p[parts[0]] = parts[1]
+    return p
+
 def header_of(basePath, snap):
+    """Snapshot Header, plus HubbleParam and BoxSize, which newer Arepo versions keep in the
+    Parameters group instead (or, failing that, in the run's used-parameter file)."""
     with h5py.File(il.snapshot.snapPath(basePath, snap), 'r') as f:
-        return dict(f['Header'].attrs.items())
+        hd = dict(f['Header'].attrs.items())
+        if 'Parameters' in f:
+            for key in ['HubbleParam', 'BoxSize']:
+                if key not in hd and key in f['Parameters'].attrs:
+                    hd[key] = f['Parameters'].attrs[key]
+    missing = [key for key in ['HubbleParam', 'BoxSize'] if key not in hd]
+    if missing:
+        p = read_params(os.path.dirname(os.path.normpath(basePath)))
+        for key in missing:
+            if key not in p:
+                raise SystemExit(f"No {key} in the snapshot header, its Parameters, or the used-parameter file of {basePath}!")
+            hd[key] = float(p[key])
+    return hd
 
 def units(hd):
     """Conversions from snapshot units: ckpc/h → physical kpc, 1e10 Msun/h → Msun."""
@@ -118,15 +144,7 @@ def group_of(index, LenType_column):
 
 def dm_softening(rundir):
     """Physical DM softening [kpc/h] as a function of a, from the run's parameters (None if missing)."""
-    fn = os.path.join(rundir, "param_used_LtU.txt-usedvalues")
-    if not os.path.isfile(fn):
-        return None
-    p = {}
-    with open(fn) as f:
-        for line in f:
-            parts = line.split()
-            if len(parts) >= 2:
-                p[parts[0]] = parts[1]
+    p = read_params(rundir)
     try:
         return float(p['SofteningComovingType1']), float(p['SofteningMaxPhysType1'])
     except KeyError:
@@ -232,7 +250,7 @@ def make_map(refPath, runs, snap, target_ids, width_r200, half_width_fixed):
     in_cube = np.all(np.abs(rel) < hw, axis=1) # Also sets the depth of the projection
     rel = rel[in_cube]
 
-    m_dm = hd['MassTable'][1]
+    m_dm = hd['MassTable'][1] if 'MassTable' in hd else 0 # 0 → read the per-particle masses
     if m_dm > 0:
         weights = np.full(len(rel), m_dm * mass)
     else: # DM masses stored per particle
