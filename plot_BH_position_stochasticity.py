@@ -1,10 +1,12 @@
 """
 Show how much the BH positions change between runs that differ only in Arepo's random seed.
 
-Input is a family of runs with identical setups except for RANDOM_REALIZATION in the Config
-(e.g. modFF_AGN_lowstellar_strict_Repo and its _Ran1 ... _Ran5 copies). The first run is the
-reference. All runs share the ICs, so they form the same halos; only where and when the BHs are
-seeded, and how they move afterwards, change.
+Input is a family of runs with identical setups except for RANDOM_REALIZATION in the Config,
+e.g. the dynamical friction (BH_DF_DISCRETE) runs in Constrained/old:
+    FF_constrained_noAGN_fewseeds_stellar_correctd{,_random,_random2}  (RANDOM_REALIZATION unset/1234/1235)
+    Bondi_constrained_AGN_stellar_SM5_LW300{,_random,_random2}         (RANDOM_REALIZATION unset/1234/12345)
+The first run is the reference. All runs share the ICs, so they form the same halos; only where
+and when the BHs are seeded, and how they move afterwards, change.
 
 Figure
 ------
@@ -30,8 +32,8 @@ common start of the run names, and a cache of everything plotted in output/ so t
 be remade with --replot without reading the snapshots again.
 
 Usage (on a compute node; see submit_BH_position_stochasticity.sh):
-    python plot_BH_position_stochasticity.py --basedir Constrained/Repositioning \
-        --runs modFF_AGN_lowstellar_strict_Repo modFF_AGN_lowstellar_strict_Repo_Ran{1..5}
+    python plot_BH_position_stochasticity.py --basedir Constrained/old \
+        --runs FF_constrained_noAGN_fewseeds_stellar_correctd{,_random,_random2}
     python plot_BH_position_stochasticity.py ... --zmaps 14 12 10 9   # choose the map redshifts
     python plot_BH_position_stochasticity.py ... --replot             # remake from the cache
 """
