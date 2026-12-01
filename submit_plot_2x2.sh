@@ -27,3 +27,7 @@ BASEPATHS="Constrained/Repositioning_NoSF Zooms/Repositioning_NoSF Small_Uniform
 PYTHON=$HOME/.conda/envs/kho_env/bin/python
 
 $PYTHON plot_2x2_growth.py $BASEPATHS
+
+# M_BH/M_* vs redshift, with the box's lenient seeding runs dashed in the AGN, Full Stellar panel
+# (lenient runs set in plot_Mbh_Mstar.py; add --no-lenient to leave them out)
+$PYTHON plot_Mbh_Mstar.py $BASEPATHS
