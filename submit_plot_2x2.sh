@@ -2,14 +2,17 @@
 #SBATCH -J plot_2x2
 #SBATCH -A torrey-group
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=12
-#SBATCH --mem=16000
-#SBATCH --time=02:00:00
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=4000
+#SBATCH --time=00:20:00
 #SBATCH -p standard
 #SBATCH --output=logs/plot_2x2_%j.out
 #SBATCH --error=logs/plot_2x2_%j.err
 #SBATCH --mail-user=yja6qa@virginia.edu
 #SBATCH --mail-type=FAIL
+
+# Only plots the data saved in output/ by submit_load_data.sh (load_data_updated.py and
+# extract_lenient_data.py), so run that first for the same BASEPATHS
 
 # --- Change this here! --- #
 # Directories holding the 12 runs ({Bondi,FF,modFF}_{AGN,noAGN}_{stellar,lowstellar}_strict*),

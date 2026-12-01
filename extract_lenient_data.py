@@ -1,139 +1,173 @@
 #!/usr/bin/env python3
-import numpy as np
+"""
+Read the most massive BH's growth against redshift from the strict and lenient seeding runs
+(AGN, full stellar feedback) of each IC, for the lenient vs strict seeding figure in
+LtU_Accretion_Paper_Figs.ipynb and the lenient lines of plot_Mbh_Mstar.py.
+
+Strict:  {model}_AGN_stellar_strict* in STRICT_BASEDIRS[box] (the Repositioning_NoSF runs)
+Lenient: LENIENT_RUNS[box] in LenientPath, with the _correctd run used for the models in
+         CORRECTD_MODELS when it exists (the corrected accretion radius d)
+
+Saves OUTFILE with the layout of the earlier lenient_bh_growth*.hdf5 files, plus the host
+subhalo's stellar mass:
+    /Redshifts
+    /{box}/{strict,lenient}/{Bondi,FreeFall,modFreeFall}/   (attrs: run = the run directory)
+        Mass             BH mass [Msun]
+        Mdot             BH accretion rate [Msun/Gyr]
+        QM_growth        BH_CumMassGrowth_QM [Msun]
+        QM_energy        BH_CumEgyInjection_QM [code units]
+        HostStellarMass  stellar mass of the subhalo holding the BH [Msun]
+NaN where a run has no BHs or no snapshot near that redshift.
+
+Usage (on a compute node; see submit_load_data.sh):
+    python extract_lenient_data.py
+"""
+import os
+from multiprocessing import Pool
+
 import h5py
-import arepo_package
-from pathlib import Path
+import numpy as np
+
 from LtU_get_property import get_particle_property_LTU
+from load_data_updated import (outputpath, datadir, redshifts, h, find_run,
+                               host_subhalo, resolve)
 
 # -------------------------
 # Configuration
 # -------------------------
-FILEPATH = Path('/project/torrey-group/jkho/LtU_accretion')
-OUTPUTPATH = 'output'
+OUTFILE = os.path.join(datadir, "lenient_bh_growth_correctd_repo.hdf5")
+
 BOXES = ['Low_mass_seeds', 'Zooms', 'Constrained']
-REDSHIFTS = np.linspace(20, 6, 15)
 
-HUBBLE = 0.6774
-MASS_CONV = 1e10 / HUBBLE
-MDOT_CONV = 1e10 / 0.978
-
-OUTFILE = "output/lenient_bh_growth_SMHM10.hdf5"
-
-# -------------------------
-# Simulation dictionary
-# -------------------------
-SIM_DICT = {
-    'Low_mass_seeds': [
-        ['Bondi_lowmass_AGN_fewseeds_z127',
-         'FF_lowmass_AGN_fewseeds_z127',
-         'modFF_lowmass_AGN_fewseeds_z127'],
-
-        ['Bondi_lowmass_AGN_stellar_lenient',
-         'FF_lowmass_AGN_stellar_lenient',
-         'modFF_lowmass_AGN_stellar_lenient']
-    ],
-
-    'Zooms': [
-        ['Bondi_zoom_AGN','FF_zoom_AGN','modFF_zoom_AGN'],
-        ['Bondi_zoom_AGN_stellar_lenient',
-         'FF_zoom_AGN_stellar_lenient',
-         'modFF_zoom_AGN_stellar_lenient']
-    ],
-
-    'Constrained': [
-        ['Bondi_constrained_AGN_fewseeds_stellar',
-         'FF_constrained_AGN_fewseeds_stellar',
-         'modFF_constrained_AGN_fewseeds_stellar'],
-        
-        ['Bondi_constrained_AGN_stellar_lenient_HMSM10',
-         'FF_constrained_AGN_stellar_lenient_HMSM10',
-         'modFF_constrained_AGN_stellar_lenient_HMSM10']
-    ]
+# Strict runs: base directory (relative to Filepath) holding {model}_AGN_stellar_strict*
+STRICT_BASEDIRS = {
+    'Low_mass_seeds': 'Small_Uniform/Repositioning_NoSF',
+    'Zooms':          'Zooms/Repositioning_NoSF',
+    'Constrained':    'Constrained/Repositioning_NoSF',
 }
 
+# Lenient runs, relative to LenientPath
+LenientPath = '/standard/torrey-group/jkho/LtU_Accretion'
+LENIENT_RUNS = {
+    'Low_mass_seeds': 'Small_Uniform/lenient/{model}_lowmass_AGN_stellar_lenient',
+    'Zooms':          'Zoom/lenient/{model}_zoom_AGN_stellar_lenient',
+    'Constrained':    'Constrained/lenient/{model}_constrained_AGN_stellar_lenient',
+}
+CORRECTD_MODELS = ("FF", "modFF")
+
+# Run name model → HDF5 group name
+MODEL_NAMES = {"Bondi": "Bondi", "FF": "FreeFall", "modFF": "modFreeFall"}
+
+MASS_CONV = 1e10 / h
+MDOT_CONV = 1e10 / 0.978
+
+DATASETS = ["Mass", "Mdot", "QM_growth", "QM_energy", "HostStellarMass"]
+
 # -------------------------
-# Helper: load BH properties
+# Run directories
 # -------------------------
-def load_bh(basePath, redshift):
-    """
-    Load BH mass, accretion rate, and cumulative quasar growth
-    for the most massive BH at a given redshift.
-    """
-    BH_Mass = get_particle_property_LTU(
-        basePath,'BH_Mass',p_type=5,desired_redshift=redshift
-    )[0]
+def lenient_run(box, model):
+    """Lenient run directory of this box and model, the _correctd one if there is one."""
+    run = os.path.join(LenientPath, LENIENT_RUNS[box].format(model=model))
+    if model in CORRECTD_MODELS and os.path.isdir(run + "_correctd"):
+        return run + "_correctd"
+    return run
 
-    BH_Mdot = get_particle_property_LTU(
-        basePath,'BH_Mdot',p_type=5,desired_redshift=redshift
-    )[0]
+def strict_run(box, model):
+    return find_run(resolve(STRICT_BASEDIRS[box])[0], "AGN_S", model)
 
-    BH_QM = get_particle_property_LTU(
-        basePath,'BH_CumMassGrowth_QM',p_type=5,desired_redshift=redshift
-    )[0]
+# -------------------------
+# Load one run across redshifts (runs in a worker)
+# -------------------------
+def load_run(task):
 
-    BH_QM_E = get_particle_property_LTU(
-        basePath,'BH_CumEgyInjection_QM',p_type=5,desired_redshift=redshift
-    )[0]
+    box, mode, model, rundir = task
+    name = os.path.basename(rundir)
+    basePath = os.path.join(rundir, outputpath) + "/"
+    print(f"  Loading: {rundir}", flush = True)
 
-    ind = np.argmax(BH_Mass)
+    out = {d: np.full(len(redshifts), np.nan) for d in DATASETS}
 
-    return (
-        BH_Mass[ind] * MASS_CONV,
-        BH_Mdot[ind] * MDOT_CONV,
-        BH_QM[ind] * MASS_CONV,
-        BH_QM_E[ind]
-    )
+    if not os.path.isdir(basePath) or not any('groups' in n for n in os.listdir(basePath)):
+        print(f"{name}: No group catalogs in {basePath}, filling with NaNs!", flush = True)
+        return box, mode, model, rundir, out
+
+    for i, z in enumerate(redshifts):
+
+        BH_Mass,zout = get_particle_property_LTU(basePath,'BH_Mass',p_type=5,desired_redshift=z)
+
+        if (BH_Mass.shape == (1,)) and (BH_Mass[0]) == 0 or (np.abs(zout - z) > 1):
+            print(f"{name}: Appending NaNs at z = {z}!", flush = True)
+            continue
+
+        BH_Mdot = get_particle_property_LTU(basePath,'BH_Mdot',p_type=5,desired_redshift=z)[0]
+        BH_QM   = get_particle_property_LTU(basePath,'BH_CumMassGrowth_QM',p_type=5,desired_redshift=z)[0]
+        BH_QM_E = get_particle_property_LTU(basePath,'BH_CumEgyInjection_QM',p_type=5,desired_redshift=z)[0]
+
+        k = np.argmax(BH_Mass)
+        out["Mass"][i]      = BH_Mass[k] * MASS_CONV
+        out["Mdot"][i]      = BH_Mdot[k] * MDOT_CONV
+        out["QM_growth"][i] = BH_QM[k] * MASS_CONV
+        out["QM_energy"][i] = BH_QM_E[k]
+
+        s, subs = host_subhalo(basePath, z, k, BH_Mass[k], ['SubhaloMassType'], name)
+        if s >= 0:
+            out["HostStellarMass"][i] = subs['SubhaloMassType'][s, 4] * MASS_CONV
+
+    return box, mode, model, rundir, out
+
+# -------------------------
+# Reading the saved file (used by plot_Mbh_Mstar.py)
+# -------------------------
+def read_lenient(box, mode="lenient"):
+    """{run name model: {dataset: array}} of one box and mode, and the redshifts."""
+    if not os.path.isfile(OUTFILE):
+        raise SystemExit(f"No {OUTFILE}: run extract_lenient_data.py first (submit_load_data.sh)!")
+    with h5py.File(OUTFILE, 'r') as f:
+        if box not in f:
+            raise SystemExit(f"No {box} in {OUTFILE}, rerun extract_lenient_data.py!")
+        grp = f[box][mode]
+        return {model: {d: grp[MODEL_NAMES[model]][d][:] for d in grp[MODEL_NAMES[model]]}
+                for model in MODEL_NAMES}, f['Redshifts'][:]
 
 # -------------------------
 # Main extraction
 # -------------------------
 def main():
 
+    tasks = []
+    for box in BOXES:
+        for model in MODEL_NAMES:
+            tasks.append((box, "strict", model, strict_run(box, model)))
+            tasks.append((box, "lenient", model, lenient_run(box, model)))
+
+    # Size the pool from the Slurm allocation, not the whole node
+    nproc = int(os.environ.get("SLURM_CPUS_PER_TASK", len(os.sched_getaffinity(0))))
+    print(f"### Running {len(tasks)} simulations on {nproc} processes", flush = True)
+
+    results = {}
+    with Pool(processes=min(nproc, len(tasks))) as pool:
+        for box, mode, model, rundir, out in pool.imap_unordered(load_run, tasks):
+            results[box, mode, model] = (rundir, out)
+            print(f"### Finished {box} | {mode} | {model}", flush = True)
+
+    os.makedirs(datadir, exist_ok=True)
     with h5py.File(OUTFILE, "w") as f:
 
         # Save global metadata
-        f.attrs['HubbleParam'] = HUBBLE
-        f.create_dataset("Redshifts", data=REDSHIFTS)
+        f.attrs['HubbleParam'] = h
+        f.create_dataset("Redshifts", data=redshifts)
 
         for box in BOXES:
+            for mode in ("strict", "lenient"):
+                for model, model_name in MODEL_NAMES.items():
+                    rundir, out = results[box, mode, model]
+                    grp = f.create_group(f"{box}/{mode}/{model_name}")
+                    grp.attrs['run'] = rundir
+                    for d in DATASETS:
+                        grp.create_dataset(d, data=out[d])
 
-            print(f"\nProcessing box: {box}")
-
-            box_group = f.create_group(box)
-
-            for mode_index, sims in enumerate(SIM_DICT[box]):
-
-                mode_name = "strict" if mode_index == 0 else "lenient"
-                mode_group = box_group.create_group(mode_name)
-
-                for model_index, sim in enumerate(sims):
-
-                    if model_index == 0:
-                        model_name = "Bondi"
-                    elif model_index == 1:
-                        model_name = "FreeFall"
-                    else:
-                        model_name = "modFreeFall"
-
-                    print(f"  {mode_name} | {model_name}")
-
-                    basePath = f'{FILEPATH}/{box}/{sim}/{OUTPUTPATH}/'
-
-                    masses = np.empty(len(REDSHIFTS))
-                    mdots  = np.empty(len(REDSHIFTS))
-                    qm     = np.empty(len(REDSHIFTS))
-                    qme    = np.empty(len(REDSHIFTS))
-
-                    for i, z in enumerate(REDSHIFTS):
-                        masses[i], mdots[i], qm[i], qme[i] = load_bh(basePath, z)
-
-                    model_group = mode_group.create_group(model_name)
-                    model_group.create_dataset("Mass", data=masses)
-                    model_group.create_dataset("Mdot", data=mdots)
-                    model_group.create_dataset("QM_growth", data=qm)
-                    model_group.create_dataset("QM_energy", data=qme)
-
-    print(f"\nSaved to {OUTFILE}")
+    print(f"\nSaved to {OUTFILE}", flush = True)
 
 
 # -------------------------
