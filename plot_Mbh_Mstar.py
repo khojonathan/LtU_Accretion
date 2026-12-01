@@ -6,7 +6,8 @@ with the lenient seeding runs of the same box added as dashed lines in the AGN, 
 M_BH is the mass of the most massive BH, and M_* the stellar mass of the subhalo that holds that
 BH, both read straight from the simulations. The strict runs are the 12 runs
 {Bondi,FF,modFF}_{AGN,noAGN}_{stellar,lowstellar}_strict*/output/ in each base directory (found as
-in plot_2x2_growth.py), and the lenient runs are set per box in lenient_runs below.
+in plot_2x2_growth.py), and the lenient runs are set per box in lenient_runs below, with the
+_correctd ff and modff runs used where they exist.
 
 The host subhalo is found from the BH's place in the snapshot, which is stored in group and then
 subhalo order, so in the lenient runs with many BHs it is the host of the most massive BH. In the
@@ -36,17 +37,26 @@ from plot_2x2_growth import (RepoDir, h, redshifts, panels, models, boxes,
                              box_from_path, find_run)
 
 # --- Change this here! --- #
-# Lenient seeding runs (AGN, full stellar feedback) of each box, one per accretion model.
-# They were moved to /standard (the /project symlinks to them are broken).
+# Lenient seeding runs (AGN, full stellar feedback) of each box, one per accretion model,
+# relative to LenientPath. For the models in correctd_models, the run with "_correctd" appended
+# (the corrected accretion radius d) is used instead when it exists.
 LenientPath = '/standard/torrey-group/jkho/LtU_Accretion'
 lenient_runs = {
-    "Constrained":    "Constrained/old/{model}_constrained_AGN_stellar_lenient_HMSM10",
-    "Zooms":          "Zoom/old/{model}_zoom_AGN_stellar_lenient",
-    "Low_mass_seeds": "Small_Uniform/old/{model}_lowmass_AGN_stellar_lenient",
+    "Constrained":    "Constrained/lenient/{model}_constrained_AGN_stellar_lenient",
+    "Zooms":          "Zoom/lenient/{model}_zoom_AGN_stellar_lenient",
+    "Low_mass_seeds": "Small_Uniform/lenient/{model}_lowmass_AGN_stellar_lenient",
 }
+correctd_models = ("FF", "modFF")
 
 # Panel the lenient runs go in
 lenient_panel = "AGN_S"
+
+def lenient_run(Box, model):
+    """Lenient run directory of this box and model, the _correctd one if there is one."""
+    run = os.path.join(LenientPath, lenient_runs[Box].format(model=model))
+    if model in correctd_models and os.path.isdir(run + "_correctd"):
+        return run + "_correctd"
+    return run
 
 # -------------------------------------------------------
 # Most massive BH and the stellar mass of its subhalo
@@ -128,8 +138,7 @@ def load_box(Box, basedir, nproc, lenient):
     tasks = [(label, model, find_run(basedir, label, model))
              for label in panels for model in models]
     if lenient:
-        tasks += [("lenient", model, os.path.join(LenientPath, lenient_runs[Box].format(model=model)))
-                  for model in models]
+        tasks += [("lenient", model, lenient_run(Box, model)) for model in models]
 
     data = {key: {} for key in list(panels) + ["lenient"]}
     with Pool(processes=min(nproc, len(tasks))) as pool:
