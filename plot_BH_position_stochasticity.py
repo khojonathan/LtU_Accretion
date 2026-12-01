@@ -14,8 +14,10 @@ Top row, one panel per redshift: projected dark matter surface density around th
 (from the reference run), with every BH in the region drawn on top: colour and marker = run,
 large marker = that run's most massive BH. Each run's BHs are placed relative to its own
 centre of the target halo, so halo-to-halo shifts between runs don't show up as BH scatter.
-The dashed circle is R_200 of the target halo. The number in each panel is the rms spread of
-the runs' most massive BHs around their mean position.
+The dashed circle is R_200 of the target halo. The numbers in each panel are the rms spread of
+the runs' most massive BHs around their mean position (sigma_pos), and the mean over the runs of
+those BHs' kernel radius <h_BH>, the sphere holding their DesNumNgbBlackHole nearest gas cells
+(BH_Hsml by default, see --kernel-field).
 
 Bottom left: distance of each run's most massive BH from the centre (potential minimum) of the
 FoF group it sits in, with the DM gravitational softening as the resolution floor. A BH that is
@@ -131,9 +133,18 @@ def load_groups(basePath, snap):
     g = il.groupcat.loadHalos(basePath, snap, fields=['GroupLenType', 'GroupPos', 'GroupMass', 'Group_R_Crit200'])
     return g if g['count'] > 0 else None
 
-def load_bhs(basePath, snap):
+def load_bhs(basePath, snap, kernel_field=None):
+    """BH positions and masses, plus the kernel radius field if given (NaN if the run lacks it)."""
     bh = il.snapshot.loadSubset(basePath, snap, 5, fields=['Coordinates', 'BH_Mass'])
-    return bh if bh['count'] > 0 else None
+    if bh['count'] == 0:
+        return None
+    if kernel_field is not None:
+        try:
+            bh['kernel'] = il.snapshot.loadSubset(basePath, snap, 5, fields=[kernel_field])
+        except Exception as e:
+            print(f"No {kernel_field} in {basePath} snapshot {snap} ({e}), kernel radius unknown!", flush = True)
+            bh['kernel'] = np.full(bh['count'], np.nan)
+    return bh
 
 def group_of(index, LenType_column):
     """FoF group of particles from their index in the snapshot (particles are stored in group
@@ -208,7 +219,7 @@ def target_dm_ids(refPath, snap):
     print(f"### Target halo: group {g} at snapshot {snap}, {lens[g]} DM particles", flush = True)
     return np.sort(ids[start:start + lens[g]])
 
-def make_map(refPath, runs, snap, target_ids, width_r200, half_width_fixed):
+def make_map(refPath, runs, snap, target_ids, width_r200, half_width_fixed, kernel_field):
 
     hd = header_of(refPath, snap)
     z = hd['Redshift']
@@ -280,7 +291,7 @@ def make_map(refPath, runs, snap, target_ids, width_r200, half_width_fixed):
                     print(f"{run['name']}: No group near the target halo at z = {z:.2f}, using the reference centre!", flush = True)
         r["shift"] = np.linalg.norm(periodic_offset(rc, center, BoxSize)) * length
 
-        bh = load_bhs(run["path"], snap)
+        bh = load_bhs(run["path"], snap, kernel_field)
         if bh is not None:
             rel_bh = periodic_offset(bh['Coordinates'], rc, BoxSize) * length
             M = bh['BH_Mass'] * mass
@@ -289,10 +300,11 @@ def make_map(refPath, runs, snap, target_ids, width_r200, half_width_fixed):
             r["rel"], r["M"] = rel_bh[inside], M[inside]
             r["k"] = int(np.sum(inside[:k])) if inside[k] else -1 # Its index among the BHs in the map
             r["k_rel"] = rel_bh[k] # Most massive BH, even when outside the map
+            r["k_kernel"] = bh['kernel'][k] * length # Its kernel radius [physical kpc]
             print(f"{run['name']}: {bh['count']} BHs, {inside.sum()} in the map; most massive "
                   f"{M[k]:.3e} Msun at {np.linalg.norm(rel_bh[k]):.3g} kpc from the halo centre"
-                  f"{'' if inside[k] else ' (outside the map!)'}; halo centre {r['shift']:.3g} kpc from the reference's",
-                  flush = True)
+                  f"{'' if inside[k] else ' (outside the map!)'}, {kernel_field} = {r['k_kernel']:.3g} kpc; "
+                  f"halo centre {r['shift']:.3g} kpc from the reference's", flush = True)
         else:
             print(f"{run['name']}: No BHs at z = {z:.2f}", flush = True)
         out["runs"].append(r)
@@ -302,6 +314,12 @@ def make_map(refPath, runs, snap, target_ids, width_r200, half_width_fixed):
     out["spread"] = np.sqrt(np.mean(np.sum((P - P.mean(axis=0))**2, axis=1))) if len(P) > 1 else np.nan
     out["n_with_bh"] = len(P)
     print(f"rms spread of the most massive BHs at z = {z:.2f}: {out['spread']:.3g} kpc ({len(P)} runs)", flush = True)
+
+    # Mean kernel (neighbour sphere) radius of the most massive BHs, over the runs that have one
+    K = np.array([r["k_kernel"] for r in out["runs"] if "k_kernel" in r])
+    K = K[np.isfinite(K)]
+    out["kernel"] = K.mean() if len(K) > 0 else np.nan
+    print(f"Mean {kernel_field} of the most massive BHs at z = {z:.2f}: {out['kernel']:.3g} kpc ({len(K)} runs)", flush = True)
 
     return out
 
@@ -355,6 +373,9 @@ def plot_figure(data, outname):
 
         spread = (rf"$\rm \sigma_{{pos}} = {m['spread']:.2g}~kpc$" if np.isfinite(m["spread"])
                   else r"$\rm \sigma_{pos}$ = N/A")
+        kernel = m.get("kernel", np.nan) # Missing in caches made before it was added
+        if np.isfinite(kernel):
+            spread += "\n" + rf"$\rm \langle h_{{BH}} \rangle = {kernel:.2g}~kpc$"
         ax.text(0.04, 0.04, spread + f"\n{m['n_with_bh']}/{len(runs)} runs with BHs", transform=ax.transAxes,
                 ha='left', va='bottom', fontsize=13, bbox=dict(facecolor='white', edgecolor='none', alpha=0.8))
 
@@ -430,6 +451,9 @@ if __name__ == "__main__":
     parser.add_argument("--nmaps", type=int, default=4, help="Number of maps when --zmaps isn't given (default: %(default)s)")
     parser.add_argument("--width-r200", type=float, default=1.5, help="Map half-width in units of the target halo's R_200 (default: %(default)s)")
     parser.add_argument("--half-width", type=float, help="Fixed map half-width [physical kpc], overrides --width-r200")
+    parser.add_argument("--kernel-field", default="BH_Hsml",
+                        help="BH field giving its kernel radius, the sphere holding DesNumNgbBlackHole gas neighbours: "
+                             "BH_Hsml (every run) or SinkKernelRadius (free-fall runs' accretion kernel) (default: %(default)s)")
     parser.add_argument("--replot", action="store_true", help="Remake the figure from the cache instead of reading the snapshots")
     args = parser.parse_args()
 
@@ -501,7 +525,7 @@ if __name__ == "__main__":
     print(f"### Maps at snapshots {map_snaps}", flush = True)
 
     target_ids = target_dm_ids(refPath, snaps[-1])
-    maps = [make_map(refPath, runs, s, target_ids, args.width_r200, args.half_width) for s in map_snaps]
+    maps = [make_map(refPath, runs, s, target_ids, args.width_r200, args.half_width, args.kernel_field) for s in map_snaps]
 
     hd = header_of(refPath, snaps[-1])
     data = {

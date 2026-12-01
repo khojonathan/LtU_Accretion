@@ -26,6 +26,8 @@ SUFFIXES="_random _random2"
 ZMAPS=""
 # Add --replot to EXTRA to remake the figures from the caches in output/ without reading the
 # snapshots, e.g. after changing the plot style. --half-width 3 fixes the map size in kpc.
+# --kernel-field SinkKernelRadius uses the free-fall accretion kernel for <h_BH> instead of BH_Hsml
+# (only the FF runs have it; Bondi runs then show no <h_BH>).
 EXTRA=""
 
 # Slurm copies this script when the job is submitted, so these can be changed and
