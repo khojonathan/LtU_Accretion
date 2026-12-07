@@ -3,8 +3,8 @@ Make the 2x2 M_BH / M_* vs redshift figure (Full/Low Stellar x AGN/No AGN) for t
 Repositioning runs, as in the "BH mass to stellar mass ratio" cell of Referee_comments.ipynb,
 with the lenient seeding runs of the same box added as dashed lines in the AGN, Full Stellar panel.
 
-M_BH is the mass of the most massive BH, and M_* the stellar mass of the FoF group (--mstar fof,
-the default) or the SUBFIND subhalo (--mstar subfind) that holds that BH. Nothing is read from the
+M_BH is the mass of the most massive BH, and M_* the stellar mass of the FoF group or of the
+SUBFIND subhalo that holds that BH: one figure is made with each. Nothing is read from the
 simulations here:
   - the 12 strict runs of each base directory come from load_data_updated.py's file for it
     (output/{basedir}.hdf5), so run load_data_updated.py on the same base directories first
@@ -12,13 +12,13 @@ simulations here:
     (the _correctd ff and modff runs where they exist)
 Both are run by submit_load_data.sh.
 
-Saves Plots/Referee_plots/Mbh_Mstar/{basedir}_4panel_Mbh_Mstar_{FoF|Subfind}_comparison.png, with
-the "/" in a relative basedir replaced by "_" (e.g.
+Saves Plots/Referee_plots/Mbh_Mstar/{basedir}_4panel_Mbh_Mstar_FoF_comparison.png and
+..._Subfind_comparison.png, with the "/" in a relative basedir replaced by "_" (e.g.
 Constrained_Repositioning_NoSF_4panel_Mbh_Mstar_FoF_comparison.png)
 
 Usage:
     python plot_Mbh_Mstar.py Constrained/Repositioning_NoSF Zooms/Repositioning_NoSF
-    python plot_Mbh_Mstar.py Small_Uniform/Repositioning_NoSF --mstar subfind --no-lenient
+    python plot_Mbh_Mstar.py Small_Uniform/Repositioning_NoSF --no-lenient
 """
 import argparse
 import os
@@ -36,12 +36,12 @@ from plot_2x2_growth import RepoDir, redshifts, panels, models, boxes, box_from_
 # Panel the lenient runs go in
 lenient_panel = "AGN_S"
 
-# M_* (--mstar): stellar mass of the FoF group or of the SUBFIND subhalo holding the BH. key and
-# lenient_key are its datasets in load_data_updated.py's and extract_lenient_data.py's files, and
-# tag goes in the figure's file name
+# M_* of each figure: stellar mass of the FoF group or of the SUBFIND subhalo holding the BH. key
+# and lenient_key are its datasets in load_data_updated.py's and extract_lenient_data.py's files,
+# and tag goes in the figure's file name
 mstar_options = {
-    "fof":     dict(key="HostGroupStellarMasses", lenient_key="HostGroupStellarMass", tag="FoF"),
     "subfind": dict(key="HostHaloStellarMasses",  lenient_key="HostStellarMass",      tag="Subfind"),
+    "fof":     dict(key="HostGroupStellarMasses", lenient_key="HostGroupStellarMass", tag="FoF"),
 }
 
 # -------------------------------------------------------
@@ -148,8 +148,6 @@ if __name__ == "__main__":
                              "(e.g. Constrained/Repositioning_NoSF)")
     parser.add_argument("--no-lenient", dest="lenient", action="store_false",
                         help="Leave out the lenient seeding runs")
-    parser.add_argument("--mstar", choices=list(mstar_options), default="fof",
-                        help="M_*: stellar mass of the BH's FoF group or SUBFIND subhalo (default: %(default)s)")
     parser.add_argument("--outdir", default=os.path.join(RepoDir, "Plots", "Referee_plots", "Mbh_Mstar"),
                         help="Directory to save the figures in (default: %(default)s)")
     args = parser.parse_args()
@@ -159,11 +157,13 @@ if __name__ == "__main__":
     for arg in args.basedirs:
         basedir, name = resolve(arg)
         Box = box_from_path(basedir)
-        tag = mstar_options[args.mstar]["tag"]
-        outname = os.path.join(args.outdir, f"{name.replace(os.sep, '_')}_4panel_Mbh_Mstar_{tag}_comparison.png")
 
-        print(f"### {Box}: {basedir} → {outname}", flush = True)
-        data = load_box(Box, arg, args.lenient, args.mstar)
-        plot_box(Box, data, outname)
+        # One figure with each M_*
+        for mstar, opt in mstar_options.items():
+            outname = os.path.join(args.outdir, f"{name.replace(os.sep, '_')}_4panel_Mbh_Mstar_{opt['tag']}_comparison.png")
+
+            print(f"### {Box}: {basedir} → {outname}", flush = True)
+            data = load_box(Box, arg, args.lenient, mstar)
+            plot_box(Box, data, outname)
 
     print("All plots done.", flush = True)

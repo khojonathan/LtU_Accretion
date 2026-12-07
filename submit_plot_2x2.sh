@@ -32,10 +32,7 @@ PYTHON=$HOME/.conda/envs/kho_env/bin/python
 $PYTHON plot_2x2_growth.py $BASEPATHS
 
 # M_BH/M_* vs redshift, with the box's lenient seeding runs dashed in the AGN, Full Stellar panel
-# (lenient runs set in plot_Mbh_Mstar.py; add --no-lenient to leave them out).
-# MSTAR: M_* from the BH's FoF group ("fof") or SUBFIND subhalo ("subfind"), or "fof subfind" for
-# both; the figure names end in _FoF_comparison.png / _Subfind_comparison.png
-MSTAR="fof"
-for m in $MSTAR; do
-    $PYTHON plot_Mbh_Mstar.py $BASEPATHS --mstar $m
-done
+# (lenient runs set in plot_Mbh_Mstar.py; add --no-lenient to leave them out). Makes one figure
+# with M_* from the BH's FoF group (_FoF_comparison.png) and one from its SUBFIND subhalo
+# (_Subfind_comparison.png)
+$PYTHON plot_Mbh_Mstar.py $BASEPATHS
