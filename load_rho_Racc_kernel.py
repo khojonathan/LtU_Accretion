@@ -1,7 +1,7 @@
 """
-Read the mean gas density around the most massive BH inside two radii, against redshift, from
-the 12 strict runs {Bondi,FF,modFF}_{AGN,noAGN}_{stellar,lowstellar}_strict*/output/ in each base
-directory (e.g. the _Repo_NoSF runs in Constrained/Repositioning_NoSF):
+Read the gas and stars around the most massive BH against redshift from the 12 strict runs
+{Bondi,FF,modFF}_{AGN,noAGN}_{stellar,lowstellar}_strict*/output/ in each base directory (e.g.
+the _Repo_NoSF runs in Constrained/Repositioning_NoSF), inside two radii:
 
   R_acc  the ff/modff accretion radius. These runs are built with MULTFILUID_SINK_FIXED_ACCRETION_RADIUS,
          so Arepo sets SinkKernelRadius = SinkAccretionScaleRadius / a (comoving code units), i.e.
@@ -12,18 +12,27 @@ directory (e.g. the _Repo_NoSF runs in Constrained/Repositioning_NoSF):
          accretion radius of their own.
   h_BH   the BH's kernel, BH_Hsml.
 
-The mean density inside radius R is the gas mass of the cells whose centres are within R of the
-BH, divided by 4/3 pi R^3 [Msun / physical kpc^3]. Distances wrap around the periodic box.
+Inside each radius: the gas mass of the cells whose centres are within it, and the mean gas
+density, that mass divided by 4/3 pi R^3 [Msun / physical kpc^3]. Inside R_acc also:
+  - the stellar mass (PartType4 with GFM_StellarFormationTime > 0, i.e. without wind particles)
+  - the SFR of the gas cells
+  - the net gas inflow rate through the sphere, -sum(m v_r) / dr over the gas cells in the shell
+    |r - R_acc| < shell_half R_acc (dr = 2 shell_half R_acc), with v_r the radial peculiar
+    velocity relative to the mass-weighted mean velocity of the gas and stars inside R_acc.
+    Positive means net inflow; the inflowing and outflowing parts are saved too. The Hubble flow
+    across the sphere (H(z) R_acc < 3 km/s at z < 20) is left out.
+Distances wrap around the periodic box.
+
 For the ff and modff runs the BH's SinkKernelRadius from the snapshot is saved too, and a warning
 is printed wherever it differs from R_acc by more than 1% (the code only grows it past R_acc when
 no gas at all is inside).
 
 Saves output/Temps/{basedir}_rho_Racc_kernel.hdf5 ("/" in a relative basedir replaced by "_",
 e.g. output/Temps/Constrained_Repositioning_NoSF_rho_Racc_kernel.hdf5), which
-plot_rho_Racc_kernel.py plots from with read_rho().
+plot_rho_Racc_kernel.py and plot_Racc_gas_budget.py plot from with read_rho().
 
 Layout:
-    attrs: basedir, SinkAccretionScaleRadius [physical kpc/h], R_acc_pkpc [physical kpc], z_tol
+    attrs: basedir, SinkAccretionScaleRadius [physical kpc/h], R_acc_pkpc [physical kpc], z_tol, shell_half
     /Redshifts
     /{AGN_S,AGN_NS,NAGN_S,NAGN_NS}/{Bondi,FF,modFF}/   (attrs: run = the run directory)
         z_snapshot        redshift of the snapshot used
@@ -33,6 +42,11 @@ Layout:
         N_in_hsml, N_in_Racc   gas cells inside each radius
         M_in_hsml, M_in_Racc   gas mass inside each radius [Msun]
         rho_hsml, rho_Racc     mean gas density inside each radius [Msun / physical kpc^3]
+        M_star_in_Racc    stellar mass inside R_acc [Msun]
+        SFR_in_Racc       SFR of the gas inside R_acc [Msun/yr]
+        Mdot_net_Racc     net gas inflow rate through R_acc [Msun/yr] (> 0 for inflow)
+        Mdot_in_Racc, Mdot_out_Racc   its inflowing and outflowing parts [Msun/yr] (both >= 0)
+        N_shell_Racc      gas cells in the shell the flux is measured in
 NaN where a run has no BHs or no snapshot within z_tol of that redshift.
 
 Usage (on a compute node; see submit_load_rho_Racc_kernel.sh):
@@ -45,6 +59,8 @@ from multiprocessing import Pool
 
 import h5py
 import numpy as np
+
+from astropy import units as u
 
 import illustris_python.illustris_python as il
 from load_data_updated import outputpath, resolve, find_run, group_labels, subnames
@@ -59,14 +75,18 @@ default_basedirs = ["Constrained/Repositioning_NoSF"]
 
 redshifts = np.arange(20, 5, -1) # As in load_data_updated.py
 z_tol = 0.5                      # Largest |z_snapshot - z| for a snapshot to stand in for redshift z
+shell_half = 0.1                 # Half-width of the flux shell around R_acc, as a fraction of R_acc
 
 sink_models = ("FF", "modFF")    # Runs whose used parameters set SinkAccretionScaleRadius
+
+kms_per_kpc_to_per_yr = (1 * u.km / u.s / u.kpc).to(1 / u.yr).value
 
 RepoDir = os.path.dirname(os.path.abspath(__file__))
 datadir = os.path.join(RepoDir, "output", "Temps")
 
 fields = ["z_snapshot", "bh_mass", "hsml", "R_acc", "SinkKernelRadius",
-          "N_in_hsml", "N_in_Racc", "M_in_hsml", "M_in_Racc", "rho_hsml", "rho_Racc"]
+          "N_in_hsml", "N_in_Racc", "M_in_hsml", "M_in_Racc", "rho_hsml", "rho_Racc",
+          "M_star_in_Racc", "SFR_in_Racc", "Mdot_net_Racc", "Mdot_in_Racc", "Mdot_out_Racc", "N_shell_Racc"]
 
 def data_file(arg):
     """output/Temps/{basedir}_rho_Racc_kernel.hdf5 of a base directory."""
@@ -92,7 +112,7 @@ def sink_scale_radius(basedir):
     return next(iter(values.values()))
 
 # -------------------------------------------------------
-# Gas around the BH
+# Gas and stars around the BH
 # -------------------------------------------------------
 
 def bh_has_field(basePath, snap, field):
@@ -105,12 +125,21 @@ def bh_has_field(basePath, snap, field):
                 return field in f['PartType5']
     return False
 
+def read_rows(dset, idx):
+    """dset[idx] for sorted indices idx, reading only the rows from the first to the last of them
+    (the cells near the BH sit close together in the file)."""
+    return dset[idx[0]:idx[-1] + 1][idx - idx[0]]
+
+def concat(parts, shape):
+    return np.concatenate(parts) if parts else np.empty(shape)
+
 def extract_snapshot(basePath, snap, scale):
-    """Gas mass and mean density inside R_acc and inside the kernel of the most massive BH.
-    None if the snapshot has no BHs."""
+    """Gas mass and mean density inside R_acc and inside the kernel of the most massive BH, and
+    the stellar mass, SFR and net gas inflow rate of R_acc. None if the snapshot has no BHs."""
 
     hd = header_of(basePath, snap)
     length, mass = units(hd)           # ckpc/h → physical kpc, 1e10 Msun/h → Msun
+    vel = np.sqrt(hd['Time'])          # Snapshot velocities → peculiar km/s
     BoxSize = hd['BoxSize'] * length
     R_acc = scale / hd['HubbleParam']  # physical kpc/h → physical kpc
 
@@ -125,29 +154,59 @@ def extract_snapshot(basePath, snap, scale):
     k = np.argmax(bh['BH_Mass'])
     bh_pos = bh['Coordinates'][k] * length
     hsml = bh['BH_Hsml'][k] * length
-    r_max = max(hsml, R_acc)
+    r_max = max(hsml, (1 + shell_half) * R_acc)
 
-    # Gas cells within r_max of the BH, one file at a time
-    near_r, near_m = [], []
+    # Gas cells within r_max and stars within R_acc of the BH, one file at a time
+    gas = {key: [] for key in ('r', 'off', 'm', 'v', 'sfr')}
+    stars = {key: [] for key in ('m', 'v')}
     for i in range(hd['NumFilesPerSnapshot']):
         with h5py.File(il.snapshot.snapPath(basePath, snap, i), 'r') as f:
-            if 'PartType0' not in f or f['Header'].attrs['NumPart_ThisFile'][0] == 0:
-                continue
-            g = f['PartType0']
-            r = np.linalg.norm(periodic_offset(g['Coordinates'][:] * length, bh_pos, BoxSize), axis=1)
-            idx = np.flatnonzero(r < r_max)
-            if len(idx) == 0:
-                continue
-            near_r.append(r[idx])
-            near_m.append(g['Masses'][:][idx] * mass)
+            npart = f['Header'].attrs['NumPart_ThisFile']
 
-    r = np.concatenate(near_r) if near_r else np.empty(0)
-    m = np.concatenate(near_m) if near_m else np.empty(0)
+            if 'PartType0' in f and npart[0] > 0:
+                g = f['PartType0']
+                off = periodic_offset(g['Coordinates'][:] * length, bh_pos, BoxSize)
+                r = np.linalg.norm(off, axis=1)
+                idx = np.flatnonzero(r < r_max)
+                if len(idx) > 0:
+                    gas['r'].append(r[idx])
+                    gas['off'].append(off[idx])
+                    gas['m'].append(read_rows(g['Masses'], idx) * mass)
+                    gas['v'].append(read_rows(g['Velocities'], idx) * vel)
+                    gas['sfr'].append(read_rows(g['StarFormationRate'], idx))
+
+            if 'PartType4' in f and npart[4] > 0:
+                s = f['PartType4']
+                r = np.linalg.norm(periodic_offset(s['Coordinates'][:] * length, bh_pos, BoxSize), axis=1)
+                idx = np.flatnonzero(r < R_acc)
+                # Wind particles are kept in PartType4 with a formation time <= 0
+                if len(idx) > 0 and 'GFM_StellarFormationTime' in s:
+                    idx = idx[read_rows(s['GFM_StellarFormationTime'], idx) > 0]
+                if len(idx) > 0:
+                    stars['m'].append(read_rows(s['Masses'], idx) * mass)
+                    stars['v'].append(read_rows(s['Velocities'], idx) * vel)
+
+    r, off = concat(gas['r'], (0,)), concat(gas['off'], (0, 3))
+    m, v, sfr = concat(gas['m'], (0,)), concat(gas['v'], (0, 3)), concat(gas['sfr'], (0,))
+    m_star, v_star = concat(stars['m'], (0,)), concat(stars['v'], (0, 3))
 
     in_hsml = r < hsml
     in_Racc = r < R_acc
     M_in_hsml = np.sum(m[in_hsml])
     M_in_Racc = np.sum(m[in_Racc])
+    M_star = np.sum(m_star)
+
+    # Velocity frame: mass-weighted mean velocity of the gas and stars inside R_acc
+    M_baryons = M_in_Racc + M_star
+    if M_baryons > 0:
+        v0 = (np.sum(m[in_Racc][:, None] * v[in_Racc], axis=0) + np.sum(m_star[:, None] * v_star, axis=0)) / M_baryons
+    else:
+        v0 = np.zeros(3)
+
+    # Radial mass flux of the gas in the shell around R_acc [Msun/yr], > 0 outward
+    shell = np.abs(r - R_acc) < shell_half * R_acc
+    v_r = np.sum((v[shell] - v0) * off[shell], axis=1) / r[shell]
+    flux = m[shell] * v_r / (2 * shell_half * R_acc) * kms_per_kpc_to_per_yr
 
     return {
         'z_snapshot':       hd['Redshift'],
@@ -161,6 +220,12 @@ def extract_snapshot(basePath, snap, scale):
         'M_in_Racc':        M_in_Racc,
         'rho_hsml':         M_in_hsml / (4/3 * np.pi * hsml**3),  # Msun / physical kpc^3
         'rho_Racc':         M_in_Racc / (4/3 * np.pi * R_acc**3), # Msun / physical kpc^3
+        'M_star_in_Racc':   M_star,
+        'SFR_in_Racc':      np.sum(sfr[in_Racc]),                 # Msun/yr
+        'Mdot_net_Racc':    -np.sum(flux),                        # > 0 for net inflow
+        'Mdot_in_Racc':     -np.sum(flux[flux < 0]),
+        'Mdot_out_Racc':    np.sum(flux[flux > 0]),
+        'N_shell_Racc':     np.count_nonzero(shell),
     }
 
 def process_run(task):
@@ -191,11 +256,13 @@ def process_run(task):
                   f"at z = {z}!", flush = True)
         if rec['N_in_Racc'] == 0:
             print(f"{name}: No gas cells inside R_acc at z = {z}, rho_Racc = 0", flush = True)
+        if rec['N_shell_Racc'] == 0:
+            print(f"{name}: No gas cells in the flux shell around R_acc at z = {z}, net flux = 0", flush = True)
 
     return arg, label, model, rundir, data
 
 # -------------------------------------------------------
-# Reading the saved files (used by plot_rho_Racc_kernel.py)
+# Reading the saved files (used by plot_rho_Racc_kernel.py and plot_Racc_gas_budget.py)
 # -------------------------------------------------------
 
 def read_rho(arg, zs=None):
@@ -224,8 +291,8 @@ def read_rho(arg, zs=None):
 
 if __name__ == "__main__":
 
-    parser = argparse.ArgumentParser(description="Read the mean gas density inside the ff/modff accretion radius and inside "
-                                                 "the BH kernel for plot_rho_Racc_kernel.py.")
+    parser = argparse.ArgumentParser(description="Read the gas and stars inside the ff/modff accretion radius and inside "
+                                                 "the BH kernel for plot_rho_Racc_kernel.py and plot_Racc_gas_budget.py.")
     parser.add_argument("basedirs", nargs="*", default=default_basedirs,
                         help="Directories holding the 12 runs, absolute or relative to Filepath (default: %(default)s)")
     args = parser.parse_args()
@@ -263,6 +330,7 @@ if __name__ == "__main__":
             hf.attrs['SinkAccretionScaleRadius'] = scale
             hf.attrs['R_acc_pkpc'] = scale / h
             hf.attrs['z_tol'] = z_tol
+            hf.attrs['shell_half'] = shell_half
             hf.create_dataset("Redshifts", data=redshifts)
             for label in group_labels:
                 label_group = hf.create_group(label)
@@ -273,4 +341,4 @@ if __name__ == "__main__":
                     for fld, values in data.items():
                         grp.create_dataset(fld, data=values)
 
-    print("### Done, plot with plot_rho_Racc_kernel.py", flush = True)
+    print("### Done, plot with plot_rho_Racc_kernel.py and plot_Racc_gas_budget.py", flush = True)

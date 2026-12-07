@@ -12,7 +12,8 @@
 #SBATCH --mail-type=BEGIN,END,FAIL
 
 # Reads the snapshots into output/Temps/{basedir}_rho_Racc_kernel.hdf5, which
-# plot_rho_Racc_kernel.py (submit_rho_Racc_kernel.sh) plots from
+# plot_rho_Racc_kernel.py (submit_rho_Racc_kernel.sh) and plot_Racc_gas_budget.py
+# (submit_Racc_gas_budget.sh) plot from
 
 # --- Change this here! --- #
 # Directories holding the 12 runs ({Bondi,FF,modFF}_{AGN,noAGN}_{stellar,lowstellar}_strict*),
