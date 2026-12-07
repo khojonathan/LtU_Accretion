@@ -3,20 +3,22 @@ Make the 2x2 M_BH / M_* vs redshift figure (Full/Low Stellar x AGN/No AGN) for t
 Repositioning runs, as in the "BH mass to stellar mass ratio" cell of Referee_comments.ipynb,
 with the lenient seeding runs of the same box added as dashed lines in the AGN, Full Stellar panel.
 
-M_BH is the mass of the most massive BH, and M_* the stellar mass of the FoF group that holds that
-BH. Nothing is read from the simulations here:
+M_BH is the mass of the most massive BH, and M_* the stellar mass of the FoF group (--mstar fof,
+the default) or the SUBFIND subhalo (--mstar subfind) that holds that BH. Nothing is read from the
+simulations here:
   - the 12 strict runs of each base directory come from load_data_updated.py's file for it
     (output/{basedir}.hdf5), so run load_data_updated.py on the same base directories first
   - the lenient runs come from extract_lenient_data.py's file, which sets which runs they are
     (the _correctd ff and modff runs where they exist)
 Both are run by submit_load_data.sh.
 
-Saves Plots/Referee_plots/Mbh_Mstar/{basedir}_4panel_Mbh_Mstar_comparison.png, with the "/" in a
-relative basedir replaced by "_" (e.g. Constrained_Repositioning_NoSF_4panel_Mbh_Mstar_comparison.png)
+Saves Plots/Referee_plots/Mbh_Mstar/{basedir}_4panel_Mbh_Mstar_{FoF|Subfind}_comparison.png, with
+the "/" in a relative basedir replaced by "_" (e.g.
+Constrained_Repositioning_NoSF_4panel_Mbh_Mstar_FoF_comparison.png)
 
 Usage:
     python plot_Mbh_Mstar.py Constrained/Repositioning_NoSF Zooms/Repositioning_NoSF
-    python plot_Mbh_Mstar.py Small_Uniform/Repositioning_NoSF --no-lenient
+    python plot_Mbh_Mstar.py Small_Uniform/Repositioning_NoSF --mstar subfind --no-lenient
 """
 import argparse
 import os
@@ -34,35 +36,41 @@ from plot_2x2_growth import RepoDir, redshifts, panels, models, boxes, box_from_
 # Panel the lenient runs go in
 lenient_panel = "AGN_S"
 
-# M_*: stellar mass of the FoF group holding the BH (the loaders also save the SUBFIND subhalo's,
-# as HostHaloStellarMasses and HostStellarMass)
-mstar_key = "HostGroupStellarMasses"       # load_data_updated.py
-lenient_mstar_key = "HostGroupStellarMass" # extract_lenient_data.py
+# M_* (--mstar): stellar mass of the FoF group or of the SUBFIND subhalo holding the BH. key and
+# lenient_key are its datasets in load_data_updated.py's and extract_lenient_data.py's files, and
+# tag goes in the figure's file name
+mstar_options = {
+    "fof":     dict(key="HostGroupStellarMasses", lenient_key="HostGroupStellarMass", tag="FoF"),
+    "subfind": dict(key="HostHaloStellarMasses",  lenient_key="HostStellarMass",      tag="Subfind"),
+}
 
 # -------------------------------------------------------
 # Data
 # -------------------------------------------------------
 
-def load_box(Box, arg, lenient):
-    """{group label or "lenient": {model: {"mass", "mstar"}}} at the plotted redshifts."""
+def load_box(Box, arg, lenient, mstar):
+    """{group label or "lenient": {model: {"mass", "mstar"}}} at the plotted redshifts, with the
+    stellar masses of mstar_options[mstar]."""
+
+    key, lenient_key = mstar_options[mstar]["key"], mstar_options[mstar]["lenient_key"]
 
     saved = read_box(arg, redshifts)
-    if any(mstar_key not in saved[label][model] for label in panels for model in models):
-        raise SystemExit(f"No {mstar_key} saved for {arg}, rerun load_data_updated.py {arg} (submit_load_data.sh)!")
+    if any(key not in saved[label][model] for label in panels for model in models):
+        raise SystemExit(f"No {key} saved for {arg}, rerun load_data_updated.py {arg} (submit_load_data.sh)!")
     data = {label: {model: {"mass":  saved[label][model]["Masses"],
-                            "mstar": saved[label][model][mstar_key]}
+                            "mstar": saved[label][model][key]}
                     for model in models}
             for label in panels}
 
     data["lenient"] = {}
     if lenient:
         runs, zs = read_lenient(Box)
-        if any(lenient_mstar_key not in runs[model] for model in models):
-            raise SystemExit(f"No {lenient_mstar_key} saved for the lenient runs, rerun extract_lenient_data.py (submit_load_data.sh)!")
+        if any(lenient_key not in runs[model] for model in models):
+            raise SystemExit(f"No {lenient_key} saved for the lenient runs, rerun extract_lenient_data.py (submit_load_data.sh)!")
         idx = [np.flatnonzero(np.isclose(zs, z)) for z in redshifts]
         for model in models:
             get = lambda d: np.array([runs[model][d][i[0]] if len(i) else np.nan for i in idx])
-            data["lenient"][model] = {"mass": get("Mass"), "mstar": get(lenient_mstar_key)}
+            data["lenient"][model] = {"mass": get("Mass"), "mstar": get(lenient_key)}
 
     return data
 
@@ -140,6 +148,8 @@ if __name__ == "__main__":
                              "(e.g. Constrained/Repositioning_NoSF)")
     parser.add_argument("--no-lenient", dest="lenient", action="store_false",
                         help="Leave out the lenient seeding runs")
+    parser.add_argument("--mstar", choices=list(mstar_options), default="fof",
+                        help="M_*: stellar mass of the BH's FoF group or SUBFIND subhalo (default: %(default)s)")
     parser.add_argument("--outdir", default=os.path.join(RepoDir, "Plots", "Referee_plots", "Mbh_Mstar"),
                         help="Directory to save the figures in (default: %(default)s)")
     args = parser.parse_args()
@@ -149,10 +159,11 @@ if __name__ == "__main__":
     for arg in args.basedirs:
         basedir, name = resolve(arg)
         Box = box_from_path(basedir)
-        outname = os.path.join(args.outdir, f"{name.replace(os.sep, '_')}_4panel_Mbh_Mstar_comparison.png")
+        tag = mstar_options[args.mstar]["tag"]
+        outname = os.path.join(args.outdir, f"{name.replace(os.sep, '_')}_4panel_Mbh_Mstar_{tag}_comparison.png")
 
         print(f"### {Box}: {basedir} → {outname}", flush = True)
-        data = load_box(Box, arg, args.lenient)
+        data = load_box(Box, arg, args.lenient, args.mstar)
         plot_box(Box, data, outname)
 
     print("All plots done.", flush = True)
