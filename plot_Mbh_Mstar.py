@@ -84,10 +84,11 @@ def plot_box(Box, data, outname):
             axs[i,j].plot(redshifts, mass_ratio(data["lenient"][model]['mass'], data["lenient"][model]['mstar']),
                           color=style['color'], ls='--', lw=style['lw'])
         axs[i,j].plot([], [], ls='--', color='k', label='Lenient seeding')
-        axs[i,j].legend(fontsize=13, loc='upper right')
+        axs[i,j].legend(fontsize=13, loc='lower right')
 
-    axs[0,0].text(0.4,0.15,boxes[Box]['halo_label'],size=18,transform=axs[0,0].transAxes)
-    axs[0,0].text(0.4,0.05,boxes[Box]['seed_label'],size=18,transform=axs[0,0].transAxes)
+    # Halo and seed mass labels in the No AGN, Full Stellar panel
+    axs[1,0].text(0.4,0.15,boxes[Box]['halo_label'],size=18,transform=axs[1,0].transAxes)
+    axs[1,0].text(0.4,0.05,boxes[Box]['seed_label'],size=18,transform=axs[1,0].transAxes)
 
     axs[0,0].set_title('Full Stellar',size=20)
     axs[0,1].set_title('Low Stellar',size=20)
