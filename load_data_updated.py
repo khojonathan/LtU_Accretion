@@ -15,10 +15,11 @@ Layout:
         Progs                  BH_Progs
         HostHaloStellarMasses  stellar mass of the subhalo holding the BH [Msun]
         HostHaloSFR            SFR of that subhalo [Msun/yr]
+        HostGroupStellarMasses stellar mass of the FoF group holding the BH [Msun]
 NaN (0 for Progs) where a run has no BHs or no snapshot near that redshift.
 
-The host subhalo is found from the BH's place in the snapshot, which is stored in FoF group and
-then subhalo order, so it is the subhalo holding the most massive BH even when there are many BHs.
+The host FoF group and subhalo are found from the BH's place in the snapshot, which is stored in
+FoF group and then subhalo order, so they hold the most massive BH even when there are many BHs.
 
 Usage (on a compute node; see submit_load_data.sh):
     python load_data_updated.py                          # the Repositioning_NoSF runs of the three ICs
@@ -58,7 +59,8 @@ panel_runs = {"AGN_S": "AGN_stellar", "AGN_NS": "AGN_lowstellar",
 group_labels = list(panel_runs)
 subnames = ["Bondi", "FF", "modFF"]
 
-fields = ["Masses", "Mdots", "Accretion_growth", "Edd", "Progs", "HostHaloStellarMasses", "HostHaloSFR"]
+fields = ["Masses", "Mdots", "Accretion_growth", "Edd", "Progs", "HostHaloStellarMasses", "HostHaloSFR",
+          "HostGroupStellarMasses"]
 
 # -------------------------------------------------------
 # Paths of base directories and their data files
@@ -87,23 +89,40 @@ def find_run(basedir, label, model):
 # Host subhalo of a BH
 # -------------------------------------------------------
 
-def host_subhalo(basePath, z, k, BH_Mass_k, sub_fields, name=""):
-    """Index of the subhalo holding BH particle k (BH_Mass_k in code units) of the snapshot nearest
-    z, and the subhalo catalog with sub_fields (plus SubhaloLenType and SubhaloBHMass); (-1, None) if
-    it's in no subhalo. Particles are stored by FoF group, then by subhalo within the group, with
-    the group's unbound fuzz last."""
+def host_group(basePath, z, k, BH_Mass_k, group_fields, name=""):
+    """Index of the FoF group holding BH particle k (BH_Mass_k in code units) of the snapshot nearest
+    z, and the group catalog with group_fields (plus GroupLenType and GroupBHMass); (-1, None) if
+    it's in no group. Particles are stored by FoF group, with the particles in no group last."""
 
-    groups = arepo_package.get_group_property(basePath, ['GroupLenType', 'GroupFirstSub', 'GroupNsubs'], z)[0]
+    groups = arepo_package.get_group_property(basePath, sorted({'GroupLenType', 'GroupBHMass', *group_fields}), z)[0]
     if groups['count'] == 0:
         print(f"{name}: No FoF groups at z = {z}!", flush = True)
         return -1, None
 
-    group_len = groups['GroupLenType'][:, 5].astype(np.int64) # Unsigned in the catalog
-    group_ends = np.cumsum(group_len)
+    group_ends = np.cumsum(groups['GroupLenType'][:, 5].astype(np.int64)) # Unsigned in the catalog
     if k >= group_ends[-1]:
         print(f"{name}: Most massive BH is in no FoF group at z = {z}!", flush = True)
         return -1, None
     g = np.searchsorted(group_ends, k, side='right')
+
+    # The host's BH mass includes this BH, unless the snapshot isn't in group order
+    if groups['GroupBHMass'][g] < BH_Mass_k * (1 - 1e-4):
+        print(f"{name}: FoF group {g} has less BH mass than the most massive BH at z = {z}, "
+              f"snapshot may not be in group order, no host!", flush = True)
+        return -1, None
+
+    return g, groups
+
+def host_subhalo(basePath, z, k, BH_Mass_k, sub_fields, name="", group=None):
+    """Index of the subhalo holding BH particle k (BH_Mass_k in code units) of the snapshot nearest
+    z, and the subhalo catalog with sub_fields (plus SubhaloLenType and SubhaloBHMass); (-1, None) if
+    it's in no subhalo. Particles are stored by FoF group, then by subhalo within the group, with
+    the group's unbound fuzz last. group is host_group()'s (g, groups) if it's already been found,
+    with GroupFirstSub and GroupNsubs among its fields."""
+
+    g, groups = group if group is not None else host_group(basePath, z, k, BH_Mass_k, ['GroupFirstSub', 'GroupNsubs'], name)
+    if g < 0:
+        return -1, None
 
     first, nsubs = groups['GroupFirstSub'][g], groups['GroupNsubs'][g]
     if nsubs == 0:
@@ -112,7 +131,7 @@ def host_subhalo(basePath, z, k, BH_Mass_k, sub_fields, name=""):
 
     subs = arepo_package.get_subhalo_property(basePath, sorted({'SubhaloLenType', 'SubhaloBHMass', *sub_fields}), z)[0]
 
-    local = k - (group_ends[g] - group_len[g]) # Index of the BH within its group
+    local = k - groups['GroupLenType'][:g, 5].astype(np.int64).sum() # Index of the BH within its group
     sub_ends = np.cumsum(subs['SubhaloLenType'][first:first + nsubs, 5].astype(np.int64))
     j = np.searchsorted(sub_ends, local, side='right')
     if j >= nsubs:
@@ -170,7 +189,11 @@ def process_sim(task):
         data["Edd"][i] = BH_Edd[k] * 1e10 / 0.978
         data["Progs"][i] = BH_Progs[k]
 
-        s, subs = host_subhalo(basePath, z, k, BH_Mass[k], ['SubhaloMassType', 'SubhaloSFR'], name)
+        g, groups = host_group(basePath, z, k, BH_Mass[k], ['GroupFirstSub', 'GroupNsubs', 'GroupMassType'], name)
+        if g >= 0:
+            data["HostGroupStellarMasses"][i] = groups['GroupMassType'][g, 4] * 1e10 / h
+
+        s, subs = host_subhalo(basePath, z, k, BH_Mass[k], ['SubhaloMassType', 'SubhaloSFR'], name, group=(g, groups))
         if s >= 0:
             data["HostHaloStellarMasses"][i] = subs['SubhaloMassType'][s, 4] * 1e10 / h
             data["HostHaloSFR"][i] = subs['SubhaloSFR'][s]

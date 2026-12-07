@@ -8,15 +8,16 @@ Strict:  {model}_AGN_stellar_strict* in STRICT_BASEDIRS[box] (the Repositioning_
 Lenient: LENIENT_RUNS[box] in LenientPath, with the _correctd run used for the models in
          CORRECTD_MODELS when it exists (the corrected accretion radius d)
 
-Saves OUTFILE with the layout of the earlier lenient_bh_growth*.hdf5 files, plus the host
-subhalo's stellar mass:
+Saves OUTFILE with the layout of the earlier lenient_bh_growth*.hdf5 files, plus the stellar
+masses of the BH's host subhalo and FoF group:
     /Redshifts
     /{box}/{strict,lenient}/{Bondi,FreeFall,modFreeFall}/   (attrs: run = the run directory)
         Mass             BH mass [Msun]
         Mdot             BH accretion rate [Msun/Gyr]
         QM_growth        BH_CumMassGrowth_QM [Msun]
         QM_energy        BH_CumEgyInjection_QM [code units]
-        HostStellarMass  stellar mass of the subhalo holding the BH [Msun]
+        HostStellarMass       stellar mass of the subhalo holding the BH [Msun]
+        HostGroupStellarMass  stellar mass of the FoF group holding the BH [Msun]
 NaN where a run has no BHs or no snapshot near that redshift.
 
 Usage (on a compute node; see submit_load_data.sh):
@@ -30,7 +31,7 @@ import numpy as np
 
 from LtU_get_property import get_particle_property_LTU
 from load_data_updated import (outputpath, datadir, redshifts, h, find_run,
-                               host_subhalo, resolve)
+                               host_group, host_subhalo, resolve)
 
 # -------------------------
 # Configuration
@@ -61,7 +62,7 @@ MODEL_NAMES = {"Bondi": "Bondi", "FF": "FreeFall", "modFF": "modFreeFall"}
 MASS_CONV = 1e10 / h
 MDOT_CONV = 1e10 / 0.978
 
-DATASETS = ["Mass", "Mdot", "QM_growth", "QM_energy", "HostStellarMass"]
+DATASETS = ["Mass", "Mdot", "QM_growth", "QM_energy", "HostStellarMass", "HostGroupStellarMass"]
 
 # -------------------------
 # Run directories
@@ -110,7 +111,11 @@ def load_run(task):
         out["QM_growth"][i] = BH_QM[k] * MASS_CONV
         out["QM_energy"][i] = BH_QM_E[k]
 
-        s, subs = host_subhalo(basePath, z, k, BH_Mass[k], ['SubhaloMassType'], name)
+        g, groups = host_group(basePath, z, k, BH_Mass[k], ['GroupFirstSub', 'GroupNsubs', 'GroupMassType'], name)
+        if g >= 0:
+            out["HostGroupStellarMass"][i] = groups['GroupMassType'][g, 4] * MASS_CONV
+
+        s, subs = host_subhalo(basePath, z, k, BH_Mass[k], ['SubhaloMassType'], name, group=(g, groups))
         if s >= 0:
             out["HostStellarMass"][i] = subs['SubhaloMassType'][s, 4] * MASS_CONV
 

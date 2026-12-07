@@ -3,7 +3,7 @@ Make the 2x2 M_BH / M_* vs redshift figure (Full/Low Stellar x AGN/No AGN) for t
 Repositioning runs, as in the "BH mass to stellar mass ratio" cell of Referee_comments.ipynb,
 with the lenient seeding runs of the same box added as dashed lines in the AGN, Full Stellar panel.
 
-M_BH is the mass of the most massive BH, and M_* the stellar mass of the subhalo that holds that
+M_BH is the mass of the most massive BH, and M_* the stellar mass of the FoF group that holds that
 BH. Nothing is read from the simulations here:
   - the 12 strict runs of each base directory come from load_data_updated.py's file for it
     (output/{basedir}.hdf5), so run load_data_updated.py on the same base directories first
@@ -34,6 +34,11 @@ from plot_2x2_growth import RepoDir, redshifts, panels, models, boxes, box_from_
 # Panel the lenient runs go in
 lenient_panel = "AGN_S"
 
+# M_*: stellar mass of the FoF group holding the BH (the loaders also save the SUBFIND subhalo's,
+# as HostHaloStellarMasses and HostStellarMass)
+mstar_key = "HostGroupStellarMasses"       # load_data_updated.py
+lenient_mstar_key = "HostGroupStellarMass" # extract_lenient_data.py
+
 # -------------------------------------------------------
 # Data
 # -------------------------------------------------------
@@ -42,18 +47,22 @@ def load_box(Box, arg, lenient):
     """{group label or "lenient": {model: {"mass", "mstar"}}} at the plotted redshifts."""
 
     saved = read_box(arg, redshifts)
+    if any(mstar_key not in saved[label][model] for label in panels for model in models):
+        raise SystemExit(f"No {mstar_key} saved for {arg}, rerun load_data_updated.py {arg} (submit_load_data.sh)!")
     data = {label: {model: {"mass":  saved[label][model]["Masses"],
-                            "mstar": saved[label][model]["HostHaloStellarMasses"]}
+                            "mstar": saved[label][model][mstar_key]}
                     for model in models}
             for label in panels}
 
     data["lenient"] = {}
     if lenient:
         runs, zs = read_lenient(Box)
+        if any(lenient_mstar_key not in runs[model] for model in models):
+            raise SystemExit(f"No {lenient_mstar_key} saved for the lenient runs, rerun extract_lenient_data.py (submit_load_data.sh)!")
         idx = [np.flatnonzero(np.isclose(zs, z)) for z in redshifts]
         for model in models:
             get = lambda d: np.array([runs[model][d][i[0]] if len(i) else np.nan for i in idx])
-            data["lenient"][model] = {"mass": get("Mass"), "mstar": get("HostStellarMass")}
+            data["lenient"][model] = {"mass": get("Mass"), "mstar": get(lenient_mstar_key)}
 
     return data
 
