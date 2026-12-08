@@ -13,7 +13,9 @@ the _Repo_NoSF runs in Constrained/Repositioning_NoSF), inside two radii:
   h_BH   the BH's kernel, BH_Hsml.
 
 Inside each radius: the gas mass of the cells whose centres are within it, and the mean gas
-density, that mass divided by 4/3 pi R^3 [Msun / physical kpc^3]. Inside R_acc also:
+density, that mass divided by 4/3 pi R^3 [Msun / physical kpc^3]. Inside h_BH also the mean
+temperature of the gas cells (unweighted, from InternalEnergy and ElectronAbundance, as in
+load_gas_T_rho.py and plot_gas_T_rho.py). Inside R_acc also:
   - the stellar mass (PartType4 with GFM_StellarFormationTime > 0, i.e. without wind particles)
   - the SFR of the gas cells
   - the net gas inflow rate through the sphere, -sum(m v_r) / dr over the gas cells in the shell
@@ -42,6 +44,7 @@ Layout:
         N_in_hsml, N_in_Racc   gas cells inside each radius
         M_in_hsml, M_in_Racc   gas mass inside each radius [Msun]
         rho_hsml, rho_Racc     mean gas density inside each radius [Msun / physical kpc^3]
+        T_hsml            mean temperature of the gas cells inside h_BH [K] (NaN if there are none)
         M_star_in_Racc    stellar mass inside R_acc [Msun]
         SFR_in_Racc       SFR of the gas inside R_acc [Msun/yr]
         Mdot_net_Racc     net gas inflow rate through R_acc [Msun/yr] (> 0 for inflow)
@@ -65,7 +68,7 @@ from astropy import units as u
 import illustris_python.illustris_python as il
 from load_data_updated import outputpath, resolve, find_run, group_labels, subnames
 from load_BH_position_stochasticity import header_of, units, periodic_offset, read_params
-from load_gas_T_rho import snapshot_redshifts
+from load_gas_T_rho import snapshot_redshifts, XH, gamma, k_B, m_p
 
 # -------------------------------------------------------
 # Settings
@@ -85,7 +88,7 @@ RepoDir = os.path.dirname(os.path.abspath(__file__))
 datadir = os.path.join(RepoDir, "output", "Temps")
 
 fields = ["z_snapshot", "bh_mass", "hsml", "R_acc", "SinkKernelRadius",
-          "N_in_hsml", "N_in_Racc", "M_in_hsml", "M_in_Racc", "rho_hsml", "rho_Racc",
+          "N_in_hsml", "N_in_Racc", "M_in_hsml", "M_in_Racc", "rho_hsml", "rho_Racc", "T_hsml",
           "M_star_in_Racc", "SFR_in_Racc", "Mdot_net_Racc", "Mdot_in_Racc", "Mdot_out_Racc", "N_shell_Racc"]
 
 def data_file(arg):
@@ -134,8 +137,9 @@ def concat(parts, shape):
     return np.concatenate(parts) if parts else np.empty(shape)
 
 def extract_snapshot(basePath, snap, scale):
-    """Gas mass and mean density inside R_acc and inside the kernel of the most massive BH, and
-    the stellar mass, SFR and net gas inflow rate of R_acc. None if the snapshot has no BHs."""
+    """Gas mass and mean density inside R_acc and inside the kernel of the most massive BH, the
+    mean gas temperature in the kernel, and the stellar mass, SFR and net gas inflow rate of
+    R_acc. None if the snapshot has no BHs."""
 
     hd = header_of(basePath, snap)
     length, mass = units(hd)           # ckpc/h → physical kpc, 1e10 Msun/h → Msun
@@ -157,7 +161,7 @@ def extract_snapshot(basePath, snap, scale):
     r_max = max(hsml, (1 + shell_half) * R_acc)
 
     # Gas cells within r_max and stars within R_acc of the BH, one file at a time
-    gas = {key: [] for key in ('r', 'off', 'm', 'v', 'sfr')}
+    gas = {key: [] for key in ('r', 'off', 'm', 'v', 'sfr', 'u', 'ne')}
     stars = {key: [] for key in ('m', 'v')}
     for i in range(hd['NumFilesPerSnapshot']):
         with h5py.File(il.snapshot.snapPath(basePath, snap, i), 'r') as f:
@@ -174,6 +178,8 @@ def extract_snapshot(basePath, snap, scale):
                     gas['m'].append(read_rows(g['Masses'], idx) * mass)
                     gas['v'].append(read_rows(g['Velocities'], idx) * vel)
                     gas['sfr'].append(read_rows(g['StarFormationRate'], idx))
+                    gas['u'].append(read_rows(g['InternalEnergy'], idx))
+                    gas['ne'].append(read_rows(g['ElectronAbundance'], idx))
 
             if 'PartType4' in f and npart[4] > 0:
                 s = f['PartType4']
@@ -188,6 +194,7 @@ def extract_snapshot(basePath, snap, scale):
 
     r, off = concat(gas['r'], (0,)), concat(gas['off'], (0, 3))
     m, v, sfr = concat(gas['m'], (0,)), concat(gas['v'], (0, 3)), concat(gas['sfr'], (0,))
+    u_gas, ne = concat(gas['u'], (0,)), concat(gas['ne'], (0,))
     m_star, v_star = concat(stars['m'], (0,)), concat(stars['v'], (0, 3))
 
     in_hsml = r < hsml
@@ -195,6 +202,11 @@ def extract_snapshot(basePath, snap, scale):
     M_in_hsml = np.sum(m[in_hsml])
     M_in_Racc = np.sum(m[in_Racc])
     M_star = np.sum(m_star)
+
+    # Temperature of the kernel's cells, as in load_gas_T_rho.py: InternalEnergy is in (km/s)^2,
+    # ×1e10 for (cm/s)^2
+    mu = 4 / (1 + 3*XH + 4*XH*ne[in_hsml]) * m_p
+    T = (gamma - 1) * u_gas[in_hsml] * 1e10 * mu / k_B
 
     # Velocity frame: mass-weighted mean velocity of the gas and stars inside R_acc
     M_baryons = M_in_Racc + M_star
@@ -220,6 +232,7 @@ def extract_snapshot(basePath, snap, scale):
         'M_in_Racc':        M_in_Racc,
         'rho_hsml':         M_in_hsml / (4/3 * np.pi * hsml**3),  # Msun / physical kpc^3
         'rho_Racc':         M_in_Racc / (4/3 * np.pi * R_acc**3), # Msun / physical kpc^3
+        'T_hsml':           np.mean(T) if len(T) > 0 else np.nan, # K
         'M_star_in_Racc':   M_star,
         'SFR_in_Racc':      np.sum(sfr[in_Racc]),                 # Msun/yr
         'Mdot_net_Racc':    -np.sum(flux),                        # > 0 for net inflow
