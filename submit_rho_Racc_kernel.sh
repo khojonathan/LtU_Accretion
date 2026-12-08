@@ -29,6 +29,7 @@ PYTHON=$HOME/.conda/envs/kho_env/bin/python
 
 # Left: density inside the BH kernel in the Bondi runs; middle: gas temperature inside the BH
 # kernel in the Bondi runs; right: density inside the accretion radius in the ff and modff runs.
-# Each line averages the log over the runs sharing one feedback setting (AGN, No AGN,
-# Full Stellar, Low Stellar)
+# Two versions: *_rho_Racc_kernel.png averages the log over the runs sharing one feedback setting
+# (AGN, No AGN, Full Stellar, Low Stellar); *_rho_Racc_kernel_per_variation.png has one line per
+# feedback variation, averaging only over ff and modff in the right panel
 $PYTHON plot_rho_Racc_kernel.py $BASEPATHS

@@ -8,19 +8,25 @@ Repositioning runs, e.g. the _Repo_NoSF runs in Constrained/Repositioning_NoSF:
 The two density panels have the same y-limits (the right one has its axis on the right), so they
 can be compared directly.
 
-Each line is the mean of log10(value) over the panel's runs sharing one feedback setting, as in
-plot_gas_T_rho.py: AGN / No AGN (red, thick: over Full and Low Stellar) and Full / Low Stellar
-(blue: over AGN and No AGN). That is 2 runs per line in the Bondi panels and 4 in the ff/modff
-one, and the line shows 10^<log value>. A point is left out wherever any of its runs lacks that
-redshift or has no gas inside the radius, so every point is an average over the same runs.
+Two versions of the figure are made, differing in their lines. Each line is the mean of
+log10(value) over its runs in the panel and shows 10^<log value>:
+  - {basedir}_rho_Racc_kernel.png: one line per feedback setting, as in plot_gas_T_rho.py:
+    AGN / No AGN (red, thick: over Full and Low Stellar) and Full / Low Stellar (blue: over AGN
+    and No AGN). That is 2 runs per line in the Bondi panels and 4 in the ff/modff one.
+  - {basedir}_rho_Racc_kernel_per_variation.png: one line per feedback variation (AGN or not
+    × Full or Low Stellar; red = AGN, blue = No AGN, solid = Full, dashed = Low Stellar), as in
+    plot_Racc_gas_budget.py. That is the single Bondi run in the Bondi panels, and the mean of
+    the ff and modff runs in the right one.
+A point is left out wherever any of its runs lacks that redshift or has no gas inside the
+radius, so every point is an average over the same runs.
 
 Nothing is read from the simulations here: run load_rho_Racc_kernel.py on the same base
 directories first (submit_load_rho_Racc_kernel.sh), which saves
 output/Temps/{basedir}_rho_Racc_kernel.hdf5 (see it for how the densities and temperatures are
 computed).
 
-Saves Plots/Referee_plots/Repos/{basedir}_rho_Racc_kernel.png, with the "/" in a relative basedir
-replaced by "_" (e.g. Constrained_Repositioning_NoSF_rho_Racc_kernel.png)
+Saves both in Plots/Referee_plots/Repos/, with the "/" in a relative basedir replaced by "_"
+(e.g. Constrained_Repositioning_NoSF_rho_Racc_kernel.png)
 
 Usage (see submit_rho_Racc_kernel.sh):
     python plot_rho_Racc_kernel.py                                  # Constrained/Repositioning_NoSF
@@ -64,8 +70,8 @@ def panel_title(col, R_acc):
         return r'Bondi: $r < h_{\rm BH}$'
     return rf'ff/modff: $r < R_{{\rm acc}} = {R_acc:.2f}$ kpc'
 
-# Lines: mean over the runs of these feedback groups (load_data_updated.py's labels), with the
-# styles of plot_gas_T_rho.py
+# Lines of each version of the figure: mean over the runs of these feedback labels
+# (load_data_updated.py's). By feedback setting, with the styles of plot_gas_T_rho.py
 groups = {
     'AGN':          dict(labels=['AGN_S', 'AGN_NS'],   color='red',  ls='-',  lw=3),
     'No AGN':       dict(labels=['NAGN_S', 'NAGN_NS'], color='red',  ls='--', lw=3),
@@ -73,16 +79,27 @@ groups = {
     'Low Stellar':  dict(labels=['AGN_NS', 'NAGN_NS'], color='blue', ls='--', lw=1.5),
 }
 
+# By feedback variation, with the styles of plot_Racc_gas_budget.py
+variations = {
+    'AGN, Full Stellar':    dict(labels=['AGN_S'],   color='red',  ls='-',  lw=3),
+    'AGN, Low Stellar':     dict(labels=['AGN_NS'],  color='red',  ls='--', lw=3),
+    'No AGN, Full Stellar': dict(labels=['NAGN_S'],  color='blue', ls='-',  lw=2),
+    'No AGN, Low Stellar':  dict(labels=['NAGN_NS'], color='blue', ls='--', lw=2),
+}
+
+# File name suffix of each version
+versions = {'': groups, '_per_variation': variations}
+
 all_labels = ['AGN_S', 'AGN_NS', 'NAGN_S', 'NAGN_NS']
 
 # -------------------------------------------------------
 # Data
 # -------------------------------------------------------
 
-def group_mean(data, col, gname):
-    """10^(mean of log10 value) over the runs of one group in one panel, NaN wherever any of
+def group_mean(data, col, lines, gname):
+    """10^(mean of log10 value) over the runs of one line in one panel, NaN wherever any of
     them lacks data or has no gas inside the radius."""
-    vals = np.array([data[label][model][col['field']] for label in groups[gname]['labels'] for model in col['models']])
+    vals = np.array([data[label][model][col['field']] for label in lines[gname]['labels'] for model in col['models']])
     vals = np.where(vals > 0, vals, np.nan)
     mean = np.mean(np.log10(vals), axis=0)
     gaps = redshifts[np.isnan(mean)]
@@ -102,17 +119,13 @@ def log_radius(data, col):
 # Plot
 # -------------------------------------------------------
 
-def plot_box(Box, data, R_acc, outname):
+def plot_box(Box, data, R_acc, lines, outname):
 
     fig, axs = plt.subplots(1, 3, figsize=(18,5.5), sharex=True, gridspec_kw={'wspace':0.3})
 
-    logged = set()
     for c, col in enumerate(panels):
-        if (col['radius'], tuple(col['models'])) not in logged:
-            log_radius(data, col)
-            logged.add((col['radius'], tuple(col['models'])))
-        for gname, g in groups.items():
-            axs[c].plot(redshifts, group_mean(data, col, gname), color=g['color'], ls=g['ls'], lw=g['lw'],
+        for gname, g in lines.items():
+            axs[c].plot(redshifts, group_mean(data, col, lines, gname), color=g['color'], ls=g['ls'], lw=g['lw'],
                         label=gname)
         axs[c].set_title(panel_title(col, R_acc), size=20)
         axs[c].set_xlabel('Redshift', size=20)
@@ -156,14 +169,20 @@ if __name__ == "__main__":
     for arg in args.basedirs:
         basedir, name = resolve(arg)
         Box = box_from_path(basedir)
-        outname = os.path.join(args.outdir, f"{name.replace(os.sep, '_')}_rho_Racc_kernel.png")
 
-        print(f"### {Box}: {basedir} → {outname}", flush = True)
+        print(f"### {Box}: {basedir}", flush = True)
         data, R_acc = read_rho(arg, redshifts)
         missing = sorted({col['field'] for col in panels for label in all_labels for model in col['models']
                           if col['field'] not in data[label][model]})
         if missing:
             raise SystemExit(f"No {missing} saved for {arg}: rerun load_rho_Racc_kernel.py {arg} (submit_load_rho_Racc_kernel.sh)!")
-        plot_box(Box, data, R_acc, outname)
+
+        for col in {(col['radius'], tuple(col['models'])): col for col in panels}.values():
+            log_radius(data, col)
+
+        for suffix, lines in versions.items():
+            outname = os.path.join(args.outdir, f"{name.replace(os.sep, '_')}_rho_Racc_kernel{suffix}.png")
+            print(f"### → {outname}", flush = True)
+            plot_box(Box, data, R_acc, lines, outname)
 
     print("All plots done.", flush = True)
