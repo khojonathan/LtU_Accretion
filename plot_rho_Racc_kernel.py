@@ -68,7 +68,7 @@ rho_panels = [0, 2] # Given the same y-limits
 def panel_title(col, R_acc):
     if col['radius'] == 'hsml':
         return r'Bondi: $r < h_{\rm BH}$'
-    return rf'ff/modff: $r < R_{{\rm acc}} = {R_acc:.2f}$ kpc'
+    return rf'ff/modff: $r < d = {R_acc:.2f}$ kpc'
 
 # Lines of each version of the figure: mean over the runs of these feedback labels
 # (load_data_updated.py's). By feedback setting, with the styles of plot_gas_T_rho.py
