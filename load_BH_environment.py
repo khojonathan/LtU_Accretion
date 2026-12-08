@@ -78,9 +78,12 @@ region_fields = {0: ['Masses', 'StarFormationRate', 'InternalEnergy', 'ElectronA
 
 group_fields = ['GroupLenType', 'GroupPos', 'GroupMassType', 'GroupFirstSub', 'GroupNsubs', 'GroupBHMass',
                 'Group_M_Crit200', 'Group_R_Crit200']
-sub_fields = ['SubhaloLenType', 'SubhaloMassType', 'SubhaloPos', 'SubhaloGrNr', 'SubhaloBHMass']
+sub_fields = ['SubhaloLenType', 'SubhaloMassType', 'SubhaloPos', 'SubhaloBHMass']
 optional_group_fields = ['GroupSFR']                       # NaN when the catalog lacks them
 optional_sub_fields = ['SubhaloHalfmassRad', 'SubhaloSFR']
+# A subhalo's FoF group is SubhaloGrNr in older Arepo catalogs, SubhaloGroupNr in newer ones (e.g.
+# the lenient runs); whichever the catalog has is kept as SubhaloGrNr
+grnr_fields = ['SubhaloGrNr', 'SubhaloGroupNr']
 
 # Structure a particle belongs to, by tag
 TAGS = ["the host subhalo", "another subhalo of the host FoF group", "the host FoF group's fuzz",
@@ -141,10 +144,22 @@ def load_catalogs(basePath, snap):
         print(f"No FoF groups in snapshot {snap}!", flush = True)
         return None, None
     subs = il.groupcat.loadSubhalos(basePath, snap,
-                                    fields=catalog_fields(basePath, snap, 'Subhalo', sub_fields, optional_sub_fields))
+                                    fields=catalog_fields(basePath, snap, 'Subhalo', sub_fields,
+                                                          optional_sub_fields + grnr_fields))
     if subs['count'] == 0:
         print(f"No subhalos in snapshot {snap}!", flush = True)
         return groups, None
+
+    # Each subhalo's FoF group, as SubhaloGrNr whatever the catalog calls it
+    if 'SubhaloGrNr' not in subs:
+        if 'SubhaloGroupNr' in subs:
+            subs['SubhaloGrNr'] = subs.pop('SubhaloGroupNr')
+        else: # Neither: the subhalos are stored group by group, GroupNsubs of them each
+            print("No SubhaloGrNr or SubhaloGroupNr in the catalog, taking each subhalo's group from GroupNsubs", flush = True)
+            nsubs = groups['GroupNsubs'].astype(np.int64)
+            if nsubs.sum() != subs['count']:
+                raise SystemExit(f"The groups have {nsubs.sum()} subhalos in all, but the catalog has {subs['count']}!")
+            subs['SubhaloGrNr'] = np.repeat(np.arange(groups['count']), nsubs)
     return groups, subs
 
 def opt(cat, key):
