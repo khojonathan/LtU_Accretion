@@ -4,16 +4,47 @@ facecolor = 'white'
 edge_color = 'black'
 markeredgewidth = 2
 
-# M_BH / M_* for the observed AGN in Plot_observations.py.
-# BH masses (mid, min, max) are the same as in plot_obs_masses.
-# Stellar masses (mid, min, max):
-#   GN-z11:        log(M*/Msun) = 8.7 - 9.1           -> mid 10^8.9 (log midpoint)
-#   CEERS-1019:    10^9.3 Msun                        -> no range given, BH errors only
-#   GHZ9:          3.3 - 7.2 x 10^8 Msun (max/null AGN contribution) -> log midpoint
-#   UHZ1:          1.4 x 10^8 Msun                    -> no range given, BH errors only
-#   CAPERS-LRD-z9: M* < 10^9 Msun                     -> lower limit on the ratio
-# Error bars span (BH min / M* max) to (BH max / M* min).
+# Host stellar masses of the observed AGN [Msun]: mstar, with an error range from lo to hi, at the
+# spectroscopic redshift z. Each value is the one quoted by the paper that reports the AGN. Also
+# plotted against redshift by plot_halo_growth.py, which imports this table.
+jwst_agn_mstar = {
+    # Maiolino et al. 2024 (Nature 627, 59) take M* = 8e8 Msun, the extended disk-like component
+    # of Tacchella et al. (2023). The range spans log M* = 8.73 +- 0.06 (beagle fit to the prism
+    # spectrum) to log M* = 9.1 (NIRCam photometry, Tacchella et al. 2023), both quoted by
+    # Bunker et al. 2023 (A&A 677, A88), which gives z = 10.603.
+    "GN-z11":        dict(z=10.603, mstar=8e8,     lo=10**8.7, hi=10**9.1),
+    # Larson et al. 2023 (ApJL 953, L29), Table 1: log M* = 9.5 +- 0.3 (Prospector), z = 8.679.
+    # (Their alternative BPASS fit gives log M* = 9.3 +- 0.1.)
+    "CEERS-1019":    dict(z=8.679,  mstar=10**9.5, lo=10**9.2, hi=10**9.8),
+    # Napolitano et al. 2025 (ApJ 989, 75): lens-corrected M* = 4.9 (+3.6/-3.2) x 10^8 Msun at the
+    # best-fit AGN fraction of 0.3 (3.3 to 7.2 x 10^8 Msun for maximum to no AGN contribution),
+    # z = 10.145
+    "GHZ9":          dict(z=10.145, mstar=4.9e8,   lo=1.7e8,   hi=8.5e8),
+    # Goulding et al. 2023 (ApJL 955, L24): M* = 1.4 (+0.3/-0.4) x 10^8 Msun, z = 10.073
+    "UHZ1":          dict(z=10.073, mstar=1.4e8,   lo=1.0e8,   hi=1.7e8),
+    # Taylor et al. 2025 (ApJL 989, L7): log M* < 9.0. Their fit gives log M* = 8.9 +- 0.1, which
+    # they take as an upper limit since the rest-frame UV may also come from the AGN. z = 9.288
+    "CAPERS-LRD-z9": dict(z=9.288,  mstar=1e9,     upper_limit=True),
+}
 
+# BH masses (mid, min, max) [Msun], the same as in plot_obs_masses (Plot_observations.py)
+bh_mass = {
+    "GN-z11":        (10**6.2, 10**5.9, 10**6.4),
+    "CEERS-1019":    (10**6.95, 10**6.45, 10**7.35),
+    "GHZ9":          (8e7, (8-3.2)*1e7, (8+3.7)*1e7),
+    "UHZ1":          (10**7.5, 1e7, 1e8),
+    "CAPERS-LRD-z9": (10**((6.65+8.5)/2), 10**6.65, 10**8.5),
+}
+
+markers = {
+    "GN-z11":        dict(marker='s', ms=10),
+    "CEERS-1019":    dict(marker='o', ms=10),
+    "GHZ9":          dict(marker='*', ms=15),
+    "UHZ1":          dict(marker='^', ms=10),
+    "CAPERS-LRD-z9": dict(marker='v', ms=10),
+}
+
+# M_BH / M_* error bars span (BH min / M* max) to (BH max / M* min)
 def _ratio(BH, Mstar):
         mid = BH[0] / Mstar[0]
         lo, hi = BH[1] / Mstar[2], BH[2] / Mstar[1]
@@ -23,19 +54,11 @@ def plot_obs_mass_ratios(obj, labels=True):
         kwargs = dict(color='black', markerfacecolor=facecolor, markeredgecolor=edge_color, markeredgewidth=markeredgewidth, zorder=1000)
         label = lambda name: name if labels else None
 
-        mid, err = _ratio((10**6.2, 10**5.9, 10**6.4), (10**8.9, 10**8.7, 10**9.1))
-        obj.errorbar([10.6], [mid], yerr=err, marker='s', ms=10, label=label('GN-z11'), **kwargs)
-
-        mid, err = _ratio((10**6.95, 10**6.45, 10**7.35), (10**9.3, 10**9.3, 10**9.3))
-        obj.errorbar([8.7], [mid], yerr=err, marker='o', ms=10, label=label('CEERS-1019'), **kwargs)
-
-        Mstar_mid = 10**((numpy.log10(3.3e8) + numpy.log10(7.2e8)) / 2)
-        mid, err = _ratio((8e7, (8-3.2)*1e7, (8+3.7)*1e7), (Mstar_mid, 3.3e8, 7.2e8))
-        obj.errorbar([10], [mid], yerr=err, marker='*', ms=15, label=label('GHZ9'), **kwargs)
-
-        mid, err = _ratio((10**7.5, 1e7, 1e8), (1.4e8, 1.4e8, 1.4e8))
-        obj.errorbar([10.3], [mid], yerr=err, marker='^', ms=10, label=label('UHZ1'), **kwargs)
-
-        # Upper limit on M* -> lower limit on the ratio, plotted at BH mid / 10^9 with an upward arrow
-        mid = 10**((6.65+8.5)/2) / 1e9
-        obj.errorbar([9.22], [mid], yerr=[[0], [2*mid]], lolims=True, marker='v', ms=10, label=label('CAPERS-LRD-z9'), **kwargs)
+        for name, obs in jwst_agn_mstar.items():
+                if obs.get('upper_limit'):
+                        # Upper limit on M* -> lower limit on the ratio, plotted at BH mid / M* limit with an upward arrow
+                        mid = bh_mass[name][0] / obs['mstar']
+                        obj.errorbar([obs['z']], [mid], yerr=[[0], [2*mid]], lolims=True, label=label(name), **markers[name], **kwargs)
+                else:
+                        mid, err = _ratio(bh_mass[name], (obs['mstar'], obs['lo'], obs['hi']))
+                        obj.errorbar([obs['z']], [mid], yerr=err, label=label(name), **markers[name], **kwargs)

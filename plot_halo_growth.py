@@ -36,6 +36,7 @@ matplotlib.use('Agg') # No display on compute nodes
 import matplotlib.pyplot as plt
 
 from load_halo_growth import RepoDir, default_run, outputpath, read_halo_growth
+from Plot_observations_ratio import jwst_agn_mstar, markers
 
 # -------------------------------------------------------
 # Simulations
@@ -56,26 +57,8 @@ lines = {
 # Observations
 # -------------------------------------------------------
 
-# Host stellar masses of the JWST AGN [Msun]: mstar, with error bars from lo to hi, at the
-# spectroscopic redshift z. Each value is the one quoted by the paper that reports the AGN.
-jwst_agn = {
-    # Maiolino et al. 2024 (Nature 627, 59) take M* = 8e8 Msun, the extended disk-like component
-    # of Tacchella et al. (2023). The error bar spans log M* = 8.73 +- 0.06 (beagle fit to the
-    # prism spectrum) to log M* = 9.1 (NIRCam photometry, Tacchella et al. 2023), both quoted by
-    # Bunker et al. 2023 (A&A 677, A88), which gives z = 10.603.
-    "GN-z11":        dict(z=10.603, mstar=8e8,       lo=10**8.7, hi=10**9.1, marker='s', ms=10),
-    # Larson et al. 2023 (ApJL 953, L29), Table 1: log M* = 9.5 +- 0.3 (Prospector), z = 8.679
-    "CEERS-1019":    dict(z=8.679,  mstar=10**9.5,   lo=10**9.2, hi=10**9.8, marker='o', ms=10),
-    # Napolitano et al. 2025 (ApJ 989, 75): lens-corrected M* = 4.9 (+3.6/-3.2) x 10^8 Msun at the
-    # best-fit AGN fraction of 0.3 (3.3 to 7.2 x 10^8 Msun for maximum to no AGN contribution),
-    # z = 10.145
-    "GHZ9":          dict(z=10.145, mstar=4.9e8,     lo=1.7e8,   hi=8.5e8,   marker='*', ms=15),
-    # Goulding et al. 2023 (ApJL 955, L24): M* = 1.4 (+0.3/-0.4) x 10^8 Msun, z = 10.073
-    "UHZ1":          dict(z=10.073, mstar=1.4e8,     lo=1.0e8,   hi=1.7e8,   marker='^', ms=10),
-    # Taylor et al. 2025 (ApJL 989, L7): log M* < 9.0. Their fit gives log M* = 8.9 +- 0.1, which
-    # they take as an upper limit since the rest-frame UV may also come from the AGN. z = 9.288
-    "CAPERS-LRD-z9": dict(z=9.288,  mstar=1e9,       upper_limit=True,       marker='v', ms=10),
-}
+# Host stellar masses of the JWST AGN (values and sources in Plot_observations_ratio.py, shared with
+# the M_BH/M_* figure) are imported as jwst_agn_mstar, with their markers
 
 # Minimum host halo mass of z~6 quasars from quasar-[OIII] emitter clustering, Eilers et al. 2024
 # (ApJ 974, 275): log M_halo,min = 12.43 (+0.13/-0.15) at a mean redshift of 6.25
@@ -93,14 +76,14 @@ def plot_observations(axs):
     axs[0].errorbar(qso_mhalo['z'], m, yerr=[[m - m / lo], [m * hi - m]], color='k', marker='.', ms=10,
                     label='$z\\sim6$ QSO hosts\nEilers et al. 2024')
 
-    for name, obj in jwst_agn.items():
+    for name, obj in jwst_agn_mstar.items():
         if obj.get('upper_limit'):
             # Arrow down from the limit, half a dex long
             yerr = [[obj['mstar'] * (1 - 10**-0.5)], [0]]
         else:
             yerr = [[obj['mstar'] - obj['lo']], [obj['hi'] - obj['mstar']]]
         axs[1].errorbar(obj['z'], obj['mstar'], yerr=yerr, uplims=obj.get('upper_limit', False),
-                        marker=obj['marker'], ms=obj['ms'], label=name, **obs_style)
+                        label=name, **markers[name], **obs_style)
 
     axs[1].scatter(qso_mstar['z'], qso_mstar['mstar'], label=r'$z\sim6$ QSO hosts', color='k')
 
