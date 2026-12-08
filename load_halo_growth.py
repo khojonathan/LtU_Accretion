@@ -6,13 +6,13 @@ plotted for comparison, and save them to output/halo_growth_histories_{run}.hdf5
 output/halo_growth_histories_Bondi_AGN_stellar_strict_Repo_NoSF.hdf5) for plot_halo_growth.py.
 This is store_halo_history_data.py redone for the NoSF runs.
 
-Two definitions of the most massive halo are saved, one for each version of the figure:
-  - FoF:     GroupMass and GroupMassType[:, 4] of the most massive FoF group
-  - SUBFIND: SubhaloMass and SubhaloMassType[:, 4] of the most massive SUBFIND subhalo
-As in store_halo_history_data.py, groups (or subhalos) with a low-resolution (type 2) DM mass of 1%
-or more of their high-resolution (type 1) DM mass are skipped first. Only the zooms (the Medium halo
-IC and the Weinberger et al. run) hold type 2 particles, so the cut does nothing in the uniform
-boxes.
+The most massive halo is the most massive FoF group. Two sets of its masses are saved, one for each
+version of the figure:
+  - FoF:     the group's GroupMass and GroupMassType[:, 4]
+  - SUBFIND: SubhaloMass and SubhaloMassType[:, 4] of its central subhalo (GroupFirstSub)
+As in store_halo_history_data.py, FoF groups with a low-resolution (type 2) DM mass of 1% or more of
+their high-resolution (type 1) DM mass are skipped first. Only the zooms (the Medium halo IC and the
+Weinberger et al. run) hold type 2 particles, so the cut does nothing in the uniform boxes.
 
 A redshift with no group catalog within z_tol of it, e.g. because the run hasn't got there yet,
 is saved as NaN. Each run also gets a 'finished' attribute, which is True once the run has a group
@@ -23,11 +23,12 @@ has no outputs yet) to add its line to the figure.
 Layout:
     /redshift
     /{large,medium,small,weinberger}/   (attrs: run = run directory, finished)
-        HaloMass             GroupMass of the most massive FoF group [Msun]
-        StellarMass          its stellar mass, GroupMassType[:, 4] [Msun]
-        SubhaloMass          SubhaloMass of the most massive SUBFIND subhalo [Msun]
-        SubhaloStellarMass   its stellar mass, SubhaloMassType[:, 4] [Msun]
-        SnapRedshift         redshift of the group catalog used (NaN if none)
+        HaloMass                    GroupMass of the most massive FoF group [Msun]
+        StellarMass                 its stellar mass, GroupMassType[:, 4] [Msun]
+        CentralSubhaloMass          SubhaloMass of that group's central subhalo [Msun]
+                                    (NaN if the group has no subhalos)
+        CentralSubhaloStellarMass   its stellar mass, SubhaloMassType[:, 4] [Msun]
+        SnapRedshift                redshift of the group catalog used (NaN if none)
 
 Usage (on a compute node; see submit_halo_growth.sh):
     python load_halo_growth.py
@@ -54,17 +55,11 @@ datadir = os.path.join(RepoDir, "output")
 redshifts = np.arange(20, 5, -1) # As in store_halo_history_data.py
 z_tol = 0.1                      # Largest |z_snapshot - z| for a group catalog to stand in for z
 
-# Largest low-resolution to high-resolution DM mass ratio of a FoF group or subhalo that is used
+# Largest low-resolution to high-resolution DM mass ratio of a FoF group that is used
 max_contamination = 0.01
 
-# The most massive object read from each group catalog: how it's loaded, its total mass and mass by
-# particle type fields, and the datasets its total and stellar mass are saved to
-catalogs = {
-    "fof":     dict(load=il.groupcat.loadHalos,    mass='GroupMass',   mass_type='GroupMassType',
-                    datasets=("HaloMass", "StellarMass")),
-    "subfind": dict(load=il.groupcat.loadSubhalos, mass='SubhaloMass', mass_type='SubhaloMassType',
-                    datasets=("SubhaloMass", "SubhaloStellarMass")),
-}
+# Datasets saved at each redshift, in the order most_massive_halo() returns them
+datasets = ("HaloMass", "StellarMass", "CentralSubhaloMass", "CentralSubhaloStellarMass")
 
 # Run read in each IC's base directory
 default_run = "Bondi_AGN_stellar_strict_Repo_NoSF"
@@ -93,22 +88,34 @@ def group_catalogs(basePath):
         return np.array([], dtype=int), np.array([])
     return arepo_package.get_snapshot_redshift_correspondence(basePath)
 
-def most_massive(basePath, snap, cat):
-    """Total and stellar mass [Msun] of the most massive object of catalogs[cat] (FoF group or
-    subhalo) in snapshot snap that passes the contamination cut; NaNs if there is none."""
+def most_massive_halo(basePath, snap, name=""):
+    """Total and stellar mass [Msun] of the most massive FoF group of snapshot snap that passes the
+    contamination cut, then of its central subhalo (the datasets, in order); NaN where there is none."""
 
-    c = catalogs[cat]
-    objs = c['load'](basePath, snap, fields=[c['mass'], c['mass_type']])
-    if objs['count'] == 0:
-        return np.nan, np.nan
+    masses = np.full(len(datasets), np.nan)
 
-    mass_type = objs[c['mass_type']]
+    groups = il.groupcat.loadHalos(basePath, snap, fields=['GroupMass', 'GroupMassType', 'GroupFirstSub', 'GroupNsubs'])
+    if groups['count'] == 0:
+        return masses
+
+    mass_type = groups['GroupMassType']
     clean = np.flatnonzero(mass_type[:, 2] < max_contamination * mass_type[:, 1])
     if len(clean) == 0:
-        return np.nan, np.nan
+        return masses
 
-    k = clean[np.argmax(objs[c['mass']][clean])]
-    return objs[c['mass']][k] * 1e10 / h, mass_type[k, 4] * 1e10 / h
+    g = clean[np.argmax(groups['GroupMass'][clean])]
+    masses[:2] = groups['GroupMass'][g] * 1e10 / h, mass_type[g, 4] * 1e10 / h
+
+    # The central subhalo is the group's first one
+    if groups['GroupNsubs'][g] == 0:
+        print(f"{name}: Most massive FoF group has no subhalos in snapshot {snap}, NaN!", flush = True)
+        return masses
+    s = groups['GroupFirstSub'][g]
+
+    subs = il.groupcat.loadSubhalos(basePath, snap, fields=['SubhaloMass', 'SubhaloMassType'])
+    masses[2:] = subs['SubhaloMass'][s] * 1e10 / h, subs['SubhaloMassType'][s, 4] * 1e10 / h
+
+    return masses
 
 def load_run(name, rundir):
     """{dataset: array over redshifts} of a run (name only labels the log), and whether it has
@@ -117,8 +124,7 @@ def load_run(name, rundir):
     basePath = os.path.join(rundir, outputpath) + "/"
     print(f"  Loading: {rundir}", flush = True)
 
-    datasets = [d for c in catalogs.values() for d in c['datasets']] + ["SnapRedshift"]
-    data = {d: np.full(len(redshifts), np.nan) for d in datasets}
+    data = {d: np.full(len(redshifts), np.nan) for d in (*datasets, "SnapRedshift")}
 
     snaps, snap_zs = group_catalogs(basePath)
     if len(snaps) == 0:
@@ -132,9 +138,8 @@ def load_run(name, rundir):
             continue
 
         data["SnapRedshift"][i] = snap_zs[j]
-        for cat, c in catalogs.items():
-            mass, mstar = c['datasets']
-            data[mass][i], data[mstar][i] = most_massive(basePath, snaps[j], cat)
+        for d, m in zip(datasets, most_massive_halo(basePath, snaps[j], name)):
+            data[d][i] = m
 
     finished = bool(np.isfinite(data["SnapRedshift"][np.argmin(redshifts)]))
     if not finished:
@@ -164,7 +169,7 @@ def read_halo_growth(run=default_run):
 
 if __name__ == "__main__":
 
-    parser = argparse.ArgumentParser(description="Read the total and stellar mass of the most massive FoF group and subhalo against redshift in each IC.")
+    parser = argparse.ArgumentParser(description="Read the total and stellar mass of the most massive FoF group and its central subhalo against redshift in each IC.")
     parser.add_argument("--run", default=default_run,
                         help="Run read in each IC's base directory (default: %(default)s)")
     for key, basedir in ics.items():

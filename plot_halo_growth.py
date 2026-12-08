@@ -11,7 +11,7 @@ each IC (Bondi_AGN_stellar_strict_Repo_NoSF). The figure also shows:
 
 Two versions are made, with the same observations in both:
   - FoF:     GroupMass and GroupMassType[:, 4] of the most massive FoF group (as in the paper figure)
-  - SUBFIND: SubhaloMass and SubhaloMassType[:, 4] of the most massive SUBFIND subhalo
+  - SUBFIND: SubhaloMass and SubhaloMassType[:, 4] of that FoF group's central subhalo
 
 Nothing is read from the simulations here: run load_halo_growth.py first (submit_halo_growth.sh),
 which saves output/halo_growth_histories_{run}.hdf5. Runs that haven't reached z = 6 are left out
@@ -64,7 +64,7 @@ lines = {
 versions = {
     "fof":     dict(mass="HaloMass",    mstar="StellarMass",        tag="",
                     ylabel=r"Halo mass [M$_\odot$]"),
-    "subfind": dict(mass="SubhaloMass", mstar="SubhaloStellarMass", tag="_Subfind",
+    "subfind": dict(mass="CentralSubhaloMass", mstar="CentralSubhaloStellarMass", tag="_Subfind",
                     ylabel=r"Subhalo mass [M$_\odot$]"),
 }
 
@@ -169,7 +169,7 @@ def print_table(zs, runs, version):
 
 if __name__ == "__main__":
 
-    parser = argparse.ArgumentParser(description="Plot the total and stellar mass of the most massive FoF group and subhalo against redshift in each IC.")
+    parser = argparse.ArgumentParser(description="Plot the total and stellar mass of the most massive FoF group and its central subhalo against redshift in each IC.")
     parser.add_argument("--run", default=default_run,
                         help="Run read in each IC's base directory by load_halo_growth.py (default: %(default)s)")
     parser.add_argument("--include-unfinished", action="store_true",
@@ -182,10 +182,10 @@ if __name__ == "__main__":
 
     zs, runs = read_halo_growth(args.run)
 
-    # Files from before the SUBFIND datasets were added
+    # Files from before the central subhalo datasets were added
     needed = {d for v in versions.values() for d in (v['mass'], v['mstar'])}
     if any(d not in data for data in runs.values() for d in needed):
-        raise SystemExit(f"No SUBFIND masses saved for {args.run}, rerun load_halo_growth.py --run {args.run} (submit_halo_growth.sh)!")
+        raise SystemExit(f"No central subhalo masses saved for {args.run}, rerun load_halo_growth.py --run {args.run} (submit_halo_growth.sh)!")
 
     keys = drawn_runs(zs, runs, args.include_unfinished)
 
