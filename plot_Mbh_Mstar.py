@@ -118,7 +118,7 @@ def plot_box(Box, data, outname):
     axs[1,1].set_ylabel('No AGN',rotation=270,labelpad=30,size=20)
     axs[1,1].yaxis.set_label_position("right")
 
-    axs[0,1].legend(fontsize=13)
+    axs[0,1].legend(fontsize=13, loc='lower right')
 
     # Observed AGN M_BH/M_*, shown for the Constrained box as in the BH mass plots
     if Box == "Constrained":
