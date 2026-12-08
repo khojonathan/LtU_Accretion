@@ -1,5 +1,5 @@
 """
-Make the two-panel figure of the halo mass (top) and stellar mass (bottom) of the most massive
+Make the two-panel figure of the total mass (top) and stellar mass (bottom) of the most massive
 halo against redshift in the three ICs (Large, Medium and Small halo), as in
 Plots/Halo_stellar_mass_comparison.png (the "Halo growth histories" cells of
 LtU_Accretion_Paper_Figs.ipynb), but for the fiducial Bondi, AGN + full stellar feedback NoSF run of
@@ -9,13 +9,18 @@ each IC (Bondi_AGN_stellar_strict_Repo_NoSF). The figure also shows:
   - bottom: the host stellar masses of the JWST AGN GN-z11, CEERS-1019, GHZ9, UHZ1 and
             CAPERS-LRD-z9, at their spectroscopic redshifts, and of z~6 quasar hosts
 
+Two versions are made, with the same observations in both:
+  - FoF:     GroupMass and GroupMassType[:, 4] of the most massive FoF group (as in the paper figure)
+  - SUBFIND: SubhaloMass and SubhaloMassType[:, 4] of the most massive SUBFIND subhalo
+
 Nothing is read from the simulations here: run load_halo_growth.py first (submit_halo_growth.sh),
 which saves output/halo_growth_histories_{run}.hdf5. Runs that haven't reached z = 6 are left out
 (e.g. Small_Uniform's Bondi_AGN_stellar_strict_Repo_NoSF, which has no outputs yet). Their line
 appears once the run has finished and load_halo_growth.py has been rerun; this script says so in
 the log when a left-out run has since finished.
 
-Saves Plots/Referee_plots/Halo_stellar_mass_comparison_{run}.png
+Saves Plots/Referee_plots/Halo_stellar_mass_comparison_{run}.png (FoF) and
+Plots/Referee_plots/Halo_stellar_mass_comparison_{run}_Subfind.png (SUBFIND)
 
 Usage (see submit_halo_growth.sh):
     python plot_halo_growth.py
@@ -52,6 +57,15 @@ lines = {
     "medium":     dict(label='Medium halo',            color=blues[1], lw=3),
     "small":      dict(label='Small halo',             color=blues[0], lw=5),
     "weinberger": dict(label='Weinberger et al. 2025', color='red',    lw=1.5, ls='--'),
+}
+
+# The two versions of the figure: datasets of load_halo_growth.py's file plotted in the top (total
+# mass) and bottom (stellar mass) panels, the top panel's y label, and the file name's tag
+versions = {
+    "fof":     dict(mass="HaloMass",    mstar="StellarMass",        tag="",
+                    ylabel=r"Halo mass [M$_\odot$]"),
+    "subfind": dict(mass="SubhaloMass", mstar="SubhaloStellarMass", tag="_Subfind",
+                    ylabel=r"Subhalo mass [M$_\odot$]"),
 }
 
 # -------------------------------------------------------
@@ -94,11 +108,10 @@ def plot_observations(axs):
 # Plot
 # -------------------------------------------------------
 
-def plot(zs, runs, outname, include_unfinished=False):
-
-    fig, axs = plt.subplots(2, 1, figsize=(5.5, 8), sharex=True)
-
-    for key, style in lines.items():
+def drawn_runs(zs, runs, include_unfinished=False):
+    """Keys of the runs to draw, in the order of lines; logs the unfinished ones left out."""
+    keys = []
+    for key in lines:
         if key not in runs:
             continue
         data = runs[key]
@@ -107,18 +120,26 @@ def plot(zs, runs, outname, include_unfinished=False):
             if os.path.isfile(os.path.join(data['run'], outputpath, 'end')):
                 print(f"    {data['run']} has finished since, rerun load_halo_growth.py to add it!", flush = True)
             continue
+        keys.append(key)
+    return keys
 
-        style = dict(style)
-        axs[0].plot(zs, data['HaloMass'], **style)
+def plot(zs, runs, keys, version, outname):
+
+    v = versions[version]
+    fig, axs = plt.subplots(2, 1, figsize=(5.5, 8), sharex=True)
+
+    for key in keys:
+        style = dict(lines[key])
+        axs[0].plot(zs, runs[key][v['mass']], **style)
         style.pop('label')
-        axs[1].plot(zs, data['StellarMass'], **style)
+        axs[1].plot(zs, runs[key][v['mstar']], **style)
 
     plot_observations(axs)
 
     axs[0].set_yscale("log")
     axs[1].set_yscale("log")
     axs[1].set_xlabel("Redshift")
-    axs[0].set_ylabel(r"Halo mass [M$_\odot$]")
+    axs[0].set_ylabel(v['ylabel'])
     axs[1].set_ylabel(r"Stellar mass [M$_\odot$]")
 
     axs[0].legend(fontsize=13, markerfirst=False)
@@ -132,12 +153,14 @@ def plot(zs, runs, outname, include_unfinished=False):
     fig.savefig(outname, bbox_inches='tight')
     plt.close(fig)
 
-def print_table(zs, runs):
-    """Log the plotted halo and stellar masses."""
+def print_table(zs, runs, version):
+    """Log the total and stellar masses of one version of the figure, for every loaded run."""
+    v = versions[version]
     keys = [k for k in lines if k in runs]
-    print("\n   z  " + "".join(f"{k + ' M_halo':>20}{k + ' M_*':>17}" for k in keys), flush = True)
+    print(f"\n### {version}: {v['mass']} and {v['mstar']}", flush = True)
+    print("   z  " + "".join(f"{k + ' M_tot':>20}{k + ' M_*':>17}" for k in keys), flush = True)
     for i, z in enumerate(zs):
-        print(f"{z:4.0f}  " + "".join(f"{runs[k]['HaloMass'][i]:20.3e}{runs[k]['StellarMass'][i]:17.3e}" for k in keys), flush = True)
+        print(f"{z:4.0f}  " + "".join(f"{runs[k][v['mass']][i]:20.3e}{runs[k][v['mstar']][i]:17.3e}" for k in keys), flush = True)
     print("", flush = True)
 
 # -------------------------------------------------------
@@ -146,20 +169,28 @@ def print_table(zs, runs):
 
 if __name__ == "__main__":
 
-    parser = argparse.ArgumentParser(description="Plot the halo and stellar mass of the most massive halo against redshift in each IC.")
+    parser = argparse.ArgumentParser(description="Plot the total and stellar mass of the most massive FoF group and subhalo against redshift in each IC.")
     parser.add_argument("--run", default=default_run,
                         help="Run read in each IC's base directory by load_halo_growth.py (default: %(default)s)")
     parser.add_argument("--include-unfinished", action="store_true",
                         help="Also draw runs that haven't reached z = 6, as far as they've got")
     parser.add_argument("--outdir", default=os.path.join(RepoDir, "Plots", "Referee_plots"),
-                        help="Directory to save the figure in (default: %(default)s)")
+                        help="Directory to save the figures in (default: %(default)s)")
     args = parser.parse_args()
 
     os.makedirs(args.outdir, exist_ok=True)
-    outname = os.path.join(args.outdir, f"Halo_stellar_mass_comparison_{args.run}.png")
 
     zs, runs = read_halo_growth(args.run)
-    print_table(zs, runs)
-    plot(zs, runs, outname, args.include_unfinished)
 
-    print(f"### Saved {outname}", flush = True)
+    # Files from before the SUBFIND datasets were added
+    needed = {d for v in versions.values() for d in (v['mass'], v['mstar'])}
+    if any(d not in data for data in runs.values() for d in needed):
+        raise SystemExit(f"No SUBFIND masses saved for {args.run}, rerun load_halo_growth.py --run {args.run} (submit_halo_growth.sh)!")
+
+    keys = drawn_runs(zs, runs, args.include_unfinished)
+
+    for version, v in versions.items():
+        outname = os.path.join(args.outdir, f"Halo_stellar_mass_comparison_{args.run}{v['tag']}.png")
+        print_table(zs, runs, version)
+        plot(zs, runs, keys, version, outname)
+        print(f"### Saved {outname}", flush = True)
