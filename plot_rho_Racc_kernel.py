@@ -39,6 +39,7 @@ import sys
 sys.path.append('/home/yja6qa/torreylabtools/')
 import helpers
 
+import h5py
 import numpy as np
 
 import matplotlib
@@ -46,7 +47,7 @@ matplotlib.use('Agg') # No display on compute nodes
 import matplotlib.pyplot as plt
 
 from load_data_updated import resolve
-from load_rho_Racc_kernel import read_rho, default_basedirs
+from load_rho_Racc_kernel import read_rho, default_basedirs, data_file
 from plot_2x2_growth import RepoDir, redshifts, boxes, box_from_path
 
 # -------------------------------------------------------
@@ -65,10 +66,16 @@ panels = [
 ]
 rho_panels = [0, 2] # Given the same y-limits
 
-def panel_title(col, R_acc):
+def panel_title(col, d):
+    """d: SinkAccretionScaleRadius [physical kpc/h], as set in the param files."""
     if col['radius'] == 'hsml':
         return r'Bondi: $r < h_{\rm BH}$'
-    return rf'ff/modff: $r < d = {R_acc:.2f}$ kpc'
+    return rf'ff/modff: $r < d = {d:g}\,h^{{-1}}$ kpc'
+
+def scale_radius(arg):
+    """SinkAccretionScaleRadius [physical kpc/h] saved with load_rho_Racc_kernel.py's data."""
+    with h5py.File(data_file(arg), 'r') as f:
+        return float(f.attrs['SinkAccretionScaleRadius'])
 
 # Lines of each version of the figure: mean over the runs of these feedback labels
 # (load_data_updated.py's). By feedback setting, with the styles of plot_gas_T_rho.py
@@ -119,7 +126,7 @@ def log_radius(data, col):
 # Plot
 # -------------------------------------------------------
 
-def plot_box(Box, data, R_acc, lines, outname):
+def plot_box(Box, data, d, lines, outname):
 
     fig, axs = plt.subplots(1, 3, figsize=(18,5.5), sharex=True, gridspec_kw={'wspace':0.3})
 
@@ -127,7 +134,7 @@ def plot_box(Box, data, R_acc, lines, outname):
         for gname, g in lines.items():
             axs[c].plot(redshifts, group_mean(data, col, lines, gname), color=g['color'], ls=g['ls'], lw=g['lw'],
                         label=gname)
-        axs[c].set_title(panel_title(col, R_acc), size=20)
+        axs[c].set_title(panel_title(col, d), size=20)
         axs[c].set_xlabel('Redshift', size=20)
         axs[c].set_ylabel(col['ylabel'], size=25)
         axs[c].set_yscale('log')
@@ -171,7 +178,8 @@ if __name__ == "__main__":
         Box = box_from_path(basedir)
 
         print(f"### {Box}: {basedir}", flush = True)
-        data, R_acc = read_rho(arg, redshifts)
+        data, _ = read_rho(arg, redshifts)
+        d = scale_radius(arg)
         missing = sorted({col['field'] for col in panels for label in all_labels for model in col['models']
                           if col['field'] not in data[label][model]})
         if missing:
@@ -183,6 +191,6 @@ if __name__ == "__main__":
         for suffix, lines in versions.items():
             outname = os.path.join(args.outdir, f"{name.replace(os.sep, '_')}_rho_Racc_kernel{suffix}.png")
             print(f"### → {outname}", flush = True)
-            plot_box(Box, data, R_acc, lines, outname)
+            plot_box(Box, data, d, lines, outname)
 
     print("All plots done.", flush = True)
