@@ -20,7 +20,7 @@ R_200 (dashed circle), and the centres of the other subhalos (filled circle: has
 circle: has none).
 
 Nothing is read from the simulation here. Saves
-Plots/Referee_plots/BH_environment/{run}_z{z}.png, named like the data file.
+Plots/Referee_plots/One_BH/{run}_z{z}.png, named like the data file.
 
 Usage (on a compute node; see submit_BH_environment.sh):
     python plot_BH_environment.py --run Constrained/lenient/FF_constrained_AGN_stellar_lenient_correctd --z 10
@@ -60,7 +60,7 @@ fold_markers = ["o", "s", "^", "v"]
 # -------------------------------------------------------
 
 RepoDir = os.path.dirname(os.path.abspath(__file__))
-outdir = os.path.join(RepoDir, "Plots", "Referee_plots", "BH_environment")
+outdir = os.path.join(RepoDir, "Plots", "Referee_plots", "One_BH")
 
 # -------------------------------------------------------
 # Maps

@@ -14,7 +14,7 @@
 # Reads the BH and its surroundings into output/BH_environment/ with load_BH_environment.py
 # (skipped if that file exists; set OVERWRITE=1 to read it again, e.g. after changing HALF_WIDTH
 # or CENTER), then images them with plot_BH_environment.py into
-# Plots/Referee_plots/BH_environment/. The numbers shown next to the image, and a table of the
+# Plots/Referee_plots/One_BH/. The numbers shown next to the image, and a table of the
 # host FoF group's subhalos, are printed to the .out log.
 
 # --- Change these here! --- #
