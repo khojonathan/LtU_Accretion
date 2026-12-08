@@ -36,7 +36,8 @@ matplotlib.use('Agg') # No display on compute nodes
 import matplotlib.pyplot as plt
 
 from load_halo_growth import RepoDir, default_run, outputpath, read_halo_growth
-from Plot_observations_ratio import jwst_agn_mstar, markers
+from Plot_observations import jwst_agn
+from Plot_observations_ratio import jwst_agn_mstar
 
 # -------------------------------------------------------
 # Simulations
@@ -57,8 +58,9 @@ lines = {
 # Observations
 # -------------------------------------------------------
 
-# Host stellar masses of the JWST AGN (values and sources in Plot_observations_ratio.py, shared with
-# the M_BH/M_* figure) are imported as jwst_agn_mstar, with their markers
+# Host stellar masses of the JWST AGN are imported as jwst_agn_mstar (values and sources in
+# Plot_observations_ratio.py, shared with the M_BH/M_* figure), and their spectroscopic redshifts and
+# markers as jwst_agn (Plot_observations.py)
 
 # Minimum host halo mass of z~6 quasars from quasar-[OIII] emitter clustering, Eilers et al. 2024
 # (ApJ 974, 275): log M_halo,min = 12.43 (+0.13/-0.15) at a mean redshift of 6.25
@@ -77,13 +79,14 @@ def plot_observations(axs):
                     label='$z\\sim6$ QSO hosts\nEilers et al. 2024')
 
     for name, obj in jwst_agn_mstar.items():
+        agn = jwst_agn[name]
         if obj.get('upper_limit'):
             # Arrow down from the limit, half a dex long
             yerr = [[obj['mstar'] * (1 - 10**-0.5)], [0]]
         else:
             yerr = [[obj['mstar'] - obj['lo']], [obj['hi'] - obj['mstar']]]
-        axs[1].errorbar(obj['z'], obj['mstar'], yerr=yerr, uplims=obj.get('upper_limit', False),
-                        label=name, **markers[name], **obs_style)
+        axs[1].errorbar(agn['z'], obj['mstar'], yerr=yerr, uplims=obj.get('upper_limit', False),
+                        marker=agn['marker'], ms=agn['ms'], label=name, **obs_style)
 
     axs[1].scatter(qso_mstar['z'], qso_mstar['mstar'], label=r'$z\sim6$ QSO hosts', color='k')
 
